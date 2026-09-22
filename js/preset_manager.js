@@ -1,6 +1,7 @@
 // js/preset_manager.js
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
+import { showPromptDialog, showConfirmDialog } from "./dialogs.js";
 
 const TARGET_NODE = "Qwen3VL_AdvancedConfig";
 const SAVE_BUTTON_ACTION = "save";
@@ -36,22 +37,12 @@ const GROUP_FIELDS = {
     "⚙️ Hardware & Acceleration": ["n_gpu_layers", "n_cpu_moe", "cpu_moe", "n_threads", "flash_attn_type", "split_mode", "main_gpu", "cuda_device", "tensor_split"],
     "💬 Chat, Prompts & Variables": ["chat_handler", "chat_format", "chat_format_from_gguf", "system_prompt_default", "system_preset_to_user_prompt", "user_prompt_after_content", "enable_variables", "add_vision_id", "add_image_id", "add_frame_id", "add_audio_id"],
     "📝 Prompt Template": ["raw_mode", "prompt_template", "stop"],
-    "🖼️ Multimodal & Media": ["force_mmproj", "image_min_tokens", "image_max_tokens", "max_images", "max_frames", "max_audios", "audio_sample_rate", "image_quality", "frame_quality"],
+    "🖼️ Multimodal & Media": ["force_mmproj", "image_min_tokens", "image_max_tokens", "max_images", "max_frames", "max_audios", "audio_sample_rate", "image_quality", "frame_quality", "video_mode", "video_fps_target", "video_timestamp_interval_ms", "mmproj_batch_max_tokens"],
     "⚡ Speculative Decoding": ["speculative_enabled", "speculative_type", "draft_n_max", "draft_p_min", "draft_model_path", "draft_n_gpu_layers", "draft_backend_sampling", "ngram_size_n", "ngram_size_m", "ngram_min_hits", "ngram_max_entries_per_key", "ctx_checkpoints", "checkpoint_on_device"],
-    "🔢 Embeddings & TTS": ["extract_embedding", "pooling_type", "tokenizer_path", "embedding_scale", "convert_emb_to_cond", "extract_tts", "mmproj_use_gpu", "mmproj_flash_attn","mmproj_batch_max_tokens", "language"],
+    "🔢 Embeddings & TTS": ["extract_embedding", "pooling_type", "tokenizer_path", "embedding_scale", "convert_emb_to_cond", "extract_tts", "mmproj_use_gpu", "mmproj_flash_attn", "language"],
     "🛠️ Debug, System & Advanced": ["verbose", "debug", "debug_output", "raw_output", "streaming_mode", "clearing_cache", "force_gc_start", "force_gc_unload", "script", "extra"]
 };
-const LEGACY_ORDER = [
-    "model_preset", "📁 Model & Paths", "model_path", "mmproj_path",
-    "🗄️ Memory & Context", "n_ctx", "n_batch", "n_ubatch", "n_keep", "offload_kqv", "type_k", "type_v", "use_mmap", "use_mlock", "pool_size", "logits_all", "ctx_checkpoints", "swa_full",
-    "🎲 Sampling & Generation", "max_tokens", "temperature", "top_p", "min_p", "top_k", "repeat_penalty", "presence_penalty", "frequency_penalty", "enable_thinking", "force_reasoning", "words_to_ban",
-    "⚙️ Hardware & Acceleration", "n_gpu_layers", "n_cpu_moe", "cpu_moe", "n_threads", "flash_attn_type", "split_mode", "main_gpu", "cuda_device", "tensor_split",
-    "💬 Chat, Prompts & Variables", "chat_handler", "chat_format", "chat_format_from_gguf", "system_prompt_default", "system_preset_to_user_prompt", "user_prompt_after_content", "enable_variables", "add_vision_id", "add_image_id", "add_frame_id", "add_audio_id",
-    "📝 Prompt Template", "raw_mode", "prompt_template", "stop",
-    "🖼️ Multimodal & Media", "force_mmproj", "image_min_tokens", "image_max_tokens", "max_images", "max_frames", "max_audios", "audio_sample_rate", "image_quality", "frame_quality",
-    "🔢 Embeddings", "extract_embedding", "pooling_type", "tokenizer_path", "embedding_scale", "convert_emb_to_cond",
-    "🛠️ Debug, System & Advanced", "verbose", "debug", "debug_output", "raw_output", "clearing_cache", "force_gc_start", "force_gc_unload", "script", "extra"
-];
+
 const GGML_REVERSE = {
     0: "0=F32", 1: "1=F16", 2: "2=Q4_0", 3: "3=Q4_1", 6: "6=Q5_0", 7: "7=Q5_1", 8: "8=Q8_0", 9: "9=Q8_1",
     10: "10=Q2_K", 11: "11=Q3_K", 12: "12=Q4_K", 13: "13=Q5_K", 14: "14=Q6_K", 15: "15=Q8_K",
@@ -670,32 +661,32 @@ async function onSavePreset(node, combo) {
 }
 
 async function onSaveAsPreset(node, combo) {
-    const newName = prompt("Enter new preset name:", combo.value && combo.value !== "None" ? combo.value + "_copy" : "");
-    if (!newName || !newName.trim()) return;
-    const name = newName.trim();
-    const config = collectNodeConfig(node);
-    try {
-        const res = await api.fetchApi("/simpleqwenvl/presets/save", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ type: "model", name, config }),
-        });
-        if (!res.ok) {
-            const err = await res.json();
-            throw new Error(err.error || "Save As failed");
+    const defaultName = combo.value && combo.value !== "None" ? combo.value + "_copy" : "";
+    showPromptDialog("Save preset as", defaultName, async (name) => {
+        const config = collectNodeConfig(node);
+        try {
+            const res = await api.fetchApi("/simpleqwenvl/presets/save", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ type: "model", name, config }),
+            });
+            if (!res.ok) {
+                const err = await res.json();
+                throw new Error(err.error || "Save As failed");
+            }
+            const data = await res.json();
+            if (data.success && data.presets) {
+                combo.options.values = data.presets;
+                combo.value = name;
+                setBaselineFromPreset(node, config);
+                if (node._updateSaveButtonStyle) node._updateSaveButtonStyle();
+                app.graph.setDirtyCanvas(true, true);
+            }
+        } catch (e) {
+            console.error(e);
+            alert("Save As failed: " + e.message);
         }
-        const data = await res.json();
-        if (data.success && data.presets) {
-            combo.options.values = data.presets;
-            combo.value = name;
-            setBaselineFromPreset(node, config);
-            if (node._updateSaveButtonStyle) node._updateSaveButtonStyle();
-            app.graph.setDirtyCanvas(true, true);
-        }
-    } catch (e) {
-        console.error(e);
-        alert("Save As failed: " + e.message);
-    }
+    });
 }
 
 async function onRenamePreset(node, combo) {
@@ -704,33 +695,33 @@ async function onRenamePreset(node, combo) {
         alert("Select a preset to rename first");
         return;
     }
-    const newName = prompt("Enter new name for preset:", current);
-    if (!newName || !newName.trim()) return;
-    const name = newName.trim();
-    if (name === current) return;
-    const config = collectNodeConfig(node);
-    try {
-        const res = await api.fetchApi("/simpleqwenvl/presets/rename", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ type: "model", old_name: current, new_name: name, config }),
-        });
-        if (!res.ok) {
-            const err = await res.json();
-            throw new Error(err.error || "Rename failed");
+
+    showPromptDialog("Rename preset", current, async (name) => {
+        if (name === current) return;
+        const config = collectNodeConfig(node);
+        try {
+            const res = await api.fetchApi("/simpleqwenvl/presets/rename", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ type: "model", old_name: current, new_name: name, config }),
+            });
+            if (!res.ok) {
+                const err = await res.json();
+                throw new Error(err.error || "Rename failed");
+            }
+            const data = await res.json();
+            if (data.success && data.presets) {
+                combo.options.values = data.presets.length > 0 ? data.presets : ["None"];
+                combo.value = name;
+                setBaselineFromPreset(node, config);
+                if (node._updateSaveButtonStyle) node._updateSaveButtonStyle();
+                app.graph.setDirtyCanvas(true, true);
+            }
+        } catch (e) {
+            console.error(e);
+            alert("Rename failed: " + e.message);
         }
-        const data = await res.json();
-        if (data.success && data.presets) {
-            combo.options.values = data.presets.length > 0 ? data.presets : ["None"];
-            combo.value = name;
-            setBaselineFromPreset(node, config);
-            if (node._updateSaveButtonStyle) node._updateSaveButtonStyle();
-            app.graph.setDirtyCanvas(true, true);
-        }
-    } catch (e) {
-        console.error(e);
-        alert("Rename failed: " + e.message);
-    }
+    });
 }
 
 async function onDeletePreset(node, combo) {
@@ -739,30 +730,36 @@ async function onDeletePreset(node, combo) {
         alert("Nothing to delete");
         return;
     }
-    if (!confirm(`Delete preset "${current}"?`)) return;
-    try {
-        const res = await api.fetchApi("/simpleqwenvl/presets/delete", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ type: "model", name: current }),
-        });
-        if (!res.ok) {
-            const err = await res.json();
-            throw new Error(err.error || "Delete failed");
+
+    showConfirmDialog(
+        "Delete preset",
+        `Delete preset "${current}"? This cannot be undone.`,
+        async () => {
+            try {
+                const res = await api.fetchApi("/simpleqwenvl/presets/delete", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ type: "model", name: current }),
+                });
+                if (!res.ok) {
+                    const err = await res.json();
+                    throw new Error(err.error || "Delete failed");
+                }
+                const data = await res.json();
+                if (data.success && data.presets) {
+                    combo.options.values = data.presets.length > 0 ? data.presets : ["None"];
+                    combo.value = "None";
+
+                    combo.callback?.(combo.value);
+
+                    app.graph.setDirtyCanvas(true, true);
+                }
+            } catch (e) {
+                console.error(e);
+                alert("Delete failed: " + e.message);
+            }
         }
-        const data = await res.json();
-        if (data.success && data.presets) {
-            combo.options.values = data.presets.length > 0 ? data.presets : ["None"];
-            combo.value = "None";
-            
-            combo.callback?.(combo.value);
-            
-            app.graph.setDirtyCanvas(true, true);
-        }
-    } catch (e) {
-        console.error(e);
-        alert("Delete failed: " + e.message);
-    }
+    );
 }
 
 async function fetchPresetConfig(name) {
@@ -1214,65 +1211,70 @@ function patchServiceWidgets(node, presetCombo) {
     if (node._serviceWidgetsPatched) return;
     node._serviceWidgetsPatched = true;
 
-    // Сериализация: сохраняем значения + имена виджетов
-    const origSerialize = node.serialize;
-    node.serialize = function () {
-        const data = origSerialize.apply(this);
-        if (data.widgets_values && Array.isArray(data.widgets_values)) {
-            const filteredValues = [];
-            const filteredNames = [];
+    const origOnSerialize = node.onSerialize;
+    node.onSerialize = function (o) {
+        if (origOnSerialize) origOnSerialize.call(this, o);
+        if (o && Array.isArray(o.widgets_values)) {
+            const names = [];
             for (let i = 0; i < this.widgets.length; i++) {
-                if (!this.widgets[i].skipSerialize) {
-                    filteredValues.push(data.widgets_values[i]);
-                    filteredNames.push(this.widgets[i].name);
+                const w = this.widgets[i];
+                if (w && w.name) {
+                    names.push(w.name); // все имена, без skipSerialize
                 }
             }
-            data.widgets_values = filteredValues;
-            data._widget_names = filteredNames;
+            o._widget_names = names;
         }
-        return data;
     };
 
     // Десериализация: восстанавливаем по имени, а не по индексу
     const origConfigure = node.configure;
     node.configure = function (info) {
         const savedValues = info.widgets_values;
-        const savedNames = info._widget_names;
-        if (savedValues) info = { ...info, widgets_values: null };
-        origConfigure.apply(this, [info]);
+        const savedNames = info._widget_names || (info.extensions && info.extensions._widget_names);
 
-        if (savedValues) {
-            const targets = this.widgets.filter(w => !w.skipSerialize);
-            // ПУТЬ А: НОВЫЕ ВОРКФЛОУ (есть _widget_names)
-            if (savedNames && savedNames.length === savedValues.length) {
-                for (let i = 0; i < savedValues.length; i++) {
-                    const name = savedNames[i];
-                    const targetWidget = targets.find(w => w.name === name);
-                    if (targetWidget) {
-                        targetWidget.value = savedValues[i];
-                    }
+        // 1. Снимок фабричных дефолтов — один раз
+        if (!this._factoryDefaults) {
+            this._factoryDefaults = {};
+            for (const w of this.widgets) {
+                if (w && w.name) this._factoryDefaults[w.name] = w.value;
+            }
+        }
+
+        // 2. Штатный configure
+        origConfigure.apply(this, arguments);
+
+        // 3. Собираем карту { имя: значение } из того, что есть.
+        let nameMap = null;
+        if (savedValues && savedNames && savedNames.length === savedValues.length) {
+            // Приоритет 1: наш _widget_names + widgets_values (позиционно).
+            nameMap = {};
+            for (let i = 0; i < savedValues.length; i++) {
+                nameMap[savedNames[i]] = savedValues[i];
+            }
+        } else if (info.widgets_values_named) {
+            // Приоритет 2: штатное поле нового ComfyUI — уже карта.
+            nameMap = info.widgets_values_named;
+        }
+
+        // 4. Если карта есть — обновляем по именам.
+        if (nameMap) {
+            // 4a. Сброс в фабричные дефолты.
+            for (const w of this.widgets) {
+                if (!w || !w.name || w.skipSerialize) continue;
+                if (Object.prototype.hasOwnProperty.call(this._factoryDefaults, w.name)) {
+                    w.value = this._factoryDefaults[w.name];
                 }
             }
-            // ПУТЬ Б: СТАРЫЕ ВОРКФЛОУ (сохранены ДО этого патча)
-            else {
-                if (savedValues.length === LEGACY_ORDER.length) {
-                    for (let i = 0; i < savedValues.length; i++) {
-                        const name = LEGACY_ORDER[i];
-                        const targetWidget = targets.find(w => w.name === name);
-                        if (targetWidget) {
-                            targetWidget.value = savedValues[i];
-                        }
-                    }
-                } else {
-                    console.warn("[Configurator] Legacy order mismatch, falling back to index mapping.");
-                    for (let i = 0; i < savedValues.length && i < targets.length; i++) {
-                        targets[i].value = savedValues[i];
-                    }
+            // 4b. Обновление из карты (всё, чего нет в карте, остаётся дефолтом).
+            for (const w of this.widgets) {
+                if (!w || !w.name || w.skipSerialize) continue;
+                if (Object.prototype.hasOwnProperty.call(nameMap, w.name)) {
+                    w.value = nameMap[w.name];
                 }
             }
         }
 
-        // Синхронно обновляем группы и кнопки ДО первой отрисовки
+        // 5. Обновляем группы и кнопки 
         GROUP_HEADERS.forEach(headerName => {
             const widget = this.widgets.find(w => w.name === headerName);
             if (widget) this.toggleGroup(widget, !!widget.value);
@@ -1281,7 +1283,7 @@ function patchServiceWidgets(node, presetCombo) {
             this._groupTogglePanel.syncState();
         }
 
-        // Обновляем список пресетов с сервера
+        // 6. Обновляем список пресетов с сервера
         setTimeout(async () => {
             try {
                 const resp = await fetch('/simpleqwenvl/presets/list?type=model');
