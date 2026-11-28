@@ -6,7 +6,7 @@
 
 import { api } from "../../../scripts/api.js";
 import { app } from "../../../scripts/app.js";
-import { showPromptDialog, showConfirmDialog } from "./dialogs.js";
+import { showPromptDialog, showConfirmDialog, showSaveAsDialog } from "./dialogs.js";
 
 export function createPresetActions(cfg) {
     const {
@@ -46,8 +46,13 @@ export function createPresetActions(cfg) {
 	}
 
 	async function onSaveAsPreset(node, combo) {
-	    const defaultName = combo.value && combo.value !== "None" ? combo.value + "_copy" : saveAsDefaultName;
-	    showPromptDialog("Save preset as", defaultName, async (name) => {
+	    const current = combo.value && combo.value !== "None" ? combo.value : "";
+	    const idx = current.lastIndexOf("/");
+	    const defaultFolder = presetType === "prompt" && idx >= 0 ? current.slice(0, idx) : "";
+	    const leaf = idx >= 0 ? current.slice(idx + 1) : current;
+	    const defaultName = current ? (presetType === "prompt" ? leaf : current) + "_copy" : saveAsDefaultName;
+
+	    const doSave = async (name) => {
 	        const config = collectNodeConfig(node);
 	        try {
 	            const res = await api.fetchApi("/simpleqwenvl/presets/save", {
@@ -71,6 +76,25 @@ export function createPresetActions(cfg) {
 	            console.error(e);
 	            alert("Save As failed: " + e.message);
 	        }
+	    };
+
+	    if (presetType !== "prompt") {
+	        showPromptDialog("Save preset as", defaultName, doSave);
+	        return;
+	    }
+
+	    let folders = [];
+	    try {
+	        const res = await api.fetchApi("/simpleqwenvl/presets/tree?type=prompt");
+	        if (res.ok) {
+	            const data = await res.json();
+	            folders = (data.folders || []).map(f => f.path || f);
+	        }
+	    } catch (e) {
+	        console.error(e);
+	    }
+	    showSaveAsDialog("Save preset as", defaultName, folders, defaultFolder, async (name, folder) => {
+	        await doSave(folder ? `${folder}/${name}` : name);
 	    });
 	}
 

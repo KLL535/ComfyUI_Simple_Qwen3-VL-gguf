@@ -5,6 +5,7 @@ import { attachSaveButtonStyle, makePresetControlButtons, createPresetControlsWi
 import { createPresetActions } from "./utils/preset_actions.js";
 import { setBaselineFromPresetGeneric, resetWidgetsToDefaultsGeneric } from "./utils/preset_baseline.js";
 import { setupGroupHeaders, attachDirtyTracking } from "./utils/group_widgets.js";
+import { openPromptPresetFileManager } from "./utils/preset_file_manager.js";
 
 const TARGET_NODE = "Qwen3VL_PromptPresetConfig";
 const GROUP_HEADERS = [
@@ -73,11 +74,26 @@ app.registerExtension({
                     setBaselineFromPreset,
                     saveAsDefaultName: "",
                 });
+                const selectPreset = async (path) => {
+                    presetCombo.value = path;
+                    await presetCombo.callback?.(path);
+                    app.graph.setDirtyCanvas(true, true);
+                };
                 const buttons = makePresetControlButtons({
                     onSave:   () => presetActions.onSavePreset(this, presetCombo),
                     onSaveAs: () => presetActions.onSaveAsPreset(this, presetCombo),
                     onRename: () => presetActions.onRenamePreset(this, presetCombo),
                     onDelete: () => presetActions.onDeletePreset(this, presetCombo),
+                    onManage: () => openPromptPresetFileManager({
+                        currentPath: presetCombo.value,
+                        onSelect: selectPreset,
+                        onPresetsChanged: (presets) => {
+                            presetCombo.options.values = presets.length ? presets : ["None"];
+                            if (!presetCombo.options.values.includes(presetCombo.value)) {
+                                selectPreset("None");
+                            }
+                        },
+                    }),
                 });
                 const controlsWidget = createPresetControlsWidget(this, buttons);
 
