@@ -628,6 +628,8 @@ Parameters are rendered in a fixed order matching the Python node's INPUT_TYPES(
 5. Preset Storage
 Presets are saved to ComfyUI/user/SimpleQwenVL_configs/system_prompts_user.json. The file is created automatically on first use. 
 
+Prompt presets in **🌐 LLM Prompt Preset** can be organized into folders. Use the **📂 Manage** button to create, rename and delete folders. In the manager, drag a preset onto a folder on the left to move it, hold Alt while dropping to copy it (`Name (copy1)`, `Name (copy2)`…), double-click to open, and right-click for rename/delete. Ctrl/Shift/Ctrl+A select multiple presets; F2, Delete and Enter act on the selection. The right panel has a name/text filter and sorting by name or text length. The preview section is editable: change the System Prompt or User Prompt Template and use Revert / Save / Save As (folder picker), or Ctrl+S / Ctrl+Shift+S; A− / A+ change only the preview font size. Deleting a non-empty folder offers to move its presets to Root or delete them all; presets whose name is already taken in Root are skipped and reported. A preset in a folder is stored under a path key such as `Style/Photo/Portrait` in the same JSON file; presets at the root keep their original names, so existing workflows remain valid.
+
 6. Multi-GPU Caveats
 cuda_device parameter may not work correctly in direct_clean and keep_vram modes, as ComfyUI itself may have already initialized CUDA with different settings.
 

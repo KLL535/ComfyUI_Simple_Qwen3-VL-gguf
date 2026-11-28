@@ -1217,12 +1217,80 @@ def _get_primary_section(preset_type: str) -> str:
     """Возвращает основную секцию для получения списка имен."""
     return _get_sections(preset_type)[0]
 
+def _split_preset_path(name: str) -> List[str]:
+    """Разбивает полное имя пресета на сегменты."""
+    parts = [p.strip() for p in str(name or "").replace("\\", "/").split("/")]
+    return [p for p in parts if p]
+
+def _normalize_preset_path(name: str, allow_none: bool = True) -> str:
+    """Проверяет и нормализует имя пресета вида 'Folder/Sub/Name'."""
+    s = str(name or "").strip()
+    if allow_none and s == "None":
+        return s
+    parts = _split_preset_path(s)
+    if not parts or any(p in (".", "..") for p in parts):
+        raise ValueError(f"Invalid preset path: {name}")
+    return "/".join(parts)
+
+def _normalize_folder_path(path: str) -> str:
+    """Проверяет и нормализует путь папки."""
+    parts = _split_preset_path(path)
+    if not parts or any(p in (".", "..") for p in parts):
+        raise ValueError(f"Invalid folder path: {path}")
+    return "/".join(parts)
+
 def _format_preset_names(merged_dict: dict, preset_type: str) -> list:
-    """Формирует список имен. Сортирует только модели, промпты оставляет в порядке добавления."""
-    keys = list(merged_dict.keys())
+    """Группирует промпты по папкам, модели сортирует по алфавиту."""
+    keys = [key for key in merged_dict if key != "None"]
     if preset_type == "model":
         keys = sorted(keys)
+    else:
+        groups = {}
+        for key in keys:
+            parent = "/".join(_split_preset_path(key)[:-1])
+            groups.setdefault(parent, []).append(key)
+        keys = []
+        for parent in sorted(groups):
+            keys.extend(groups[parent])
     return ["None"] + keys
+
+def _build_preset_tree(preset_type: str) -> Dict:
+    """Возвращает плоский список пресетов и список папок для менеджера."""
+    section = _get_primary_section(preset_type)
+    names = [n for n in _format_preset_names(load_unbanned_section(section), preset_type) if n != "None"]
+
+    folders = set()
+    user_folders = _read_user_file().get("_prompt_folders", {})
+    for path in user_folders.keys():
+        parts = _split_preset_path(path)
+        for i in range(1, len(parts) + 1):
+            folders.add("/".join(parts[:i]))
+    for name in names:
+        parts = _split_preset_path(name)[:-1]
+        for i in range(1, len(parts) + 1):
+            folders.add("/".join(parts[:i]))
+
+    folder_items = []
+    for path in sorted(folders):
+        folder_items.append({
+            "path": path,
+            "parent": path.rsplit("/", 1)[0] if "/" in path else "",
+            "depth": path.count("/"),
+        })
+
+    result = {"presets": ["None"] + names, "folders": folder_items}
+    if preset_type == "prompt":
+        system = load_unbanned_section("_system_prompts")
+        user = load_unbanned_section("_user_prompt_template")
+        sizes = {}
+        previews = {}
+        for name in names:
+            text = f"{system.get(name, '') or ''}\n{user.get(name, '') or ''}".strip()
+            sizes[name] = len(text)
+            previews[name] = text[:160]
+        result["sizes"] = sizes
+        result["previews"] = previews
+    return result
 
 def _save_unified_preset(name: str, section_values: Dict[str, Any]) -> None:
     """Явно сохраняет значения в указанные секции."""
@@ -1284,10 +1352,43 @@ async def list_presets(request):
     section = _get_primary_section(preset_type)
     try:
         merged = load_unbanned_section(section)
-        names = _format_preset_names(merged, preset_type) # <-- ЗАМЕНЕНО
+        names = _format_preset_names(merged, preset_type)
     except Exception:
         names = ["None"]
     return web.json_response({"presets": names})
+
+@PromptServer.instance.routes.get("/simpleqwenvl/presets/tree")
+async def tree_presets(request):
+    preset_type = request.query.get("type", "prompt")
+    try:
+        return web.json_response(_build_preset_tree(preset_type))
+    except Exception as e:
+        print(f"[SimpleQwenVL] Preset tree error: {e}")
+        return web.json_response({"presets": ["None"], "folders": []}, status=500)
+
+@PromptServer.instance.routes.get("/simpleqwenvl/presets/search")
+async def search_presets(request):
+    query = request.query.get("q", "").strip().lower()
+    preset_type = request.query.get("type", "prompt")
+    try:
+        section = _get_primary_section(preset_type)
+        names = [n for n in _format_preset_names(load_unbanned_section(section), preset_type) if n != "None"]
+        if not query:
+            return web.json_response({"names": names})
+
+        system = load_unbanned_section("_system_prompts") if preset_type == "prompt" else {}
+        user = load_unbanned_section("_user_prompt_template") if preset_type == "prompt" else {}
+        matched = []
+        for name in names:
+            haystack = name.lower()
+            if preset_type == "prompt":
+                haystack += "\n" + str(system.get(name, "") or "") + "\n" + str(user.get(name, "") or "")
+            if query in haystack.lower():
+                matched.append(name)
+        return web.json_response({"names": matched})
+    except Exception as e:
+        print(f"[SimpleQwenVL] Preset search error: {e}")
+        return web.json_response({"names": []}, status=500)
 
 @PromptServer.instance.routes.get("/simpleqwenvl/presets/get")
 async def get_preset(request):
@@ -1311,12 +1412,13 @@ async def get_preset(request):
 async def save_preset_endpoint(request):
     try:
         data = await request.json()
-        name = data.get("name", "").strip()
         preset_type = data.get("type", "model")
         config = data.get("config", {})
-        
-        if not name:
-            return web.json_response({"error": "Preset name cannot be empty"}, status=400)
+
+        try:
+            name = _normalize_preset_path(data.get("name", ""), allow_none=False)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
 
         # ЯВНОЕ сопоставление: что и куда сохранять
         if preset_type == "prompt":
@@ -1342,11 +1444,12 @@ async def save_preset_endpoint(request):
 async def delete_preset_endpoint(request):
     try:
         data = await request.json()
-        name = data.get("name", "").strip()
         preset_type = data.get("type", "model")
-        
-        if not name:
-            return web.json_response({"error": "Preset name cannot be empty"}, status=400)
+
+        try:
+            name = _normalize_preset_path(data.get("name", ""), allow_none=False)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
 
         sections = _get_sections(preset_type)
         main_file = get_config_files().get('main')
@@ -1366,13 +1469,15 @@ async def delete_preset_endpoint(request):
 async def rename_preset_endpoint(request):
     try:
         data = await request.json()
-        old_name = data.get("old_name", "").strip()
-        new_name = data.get("new_name", "").strip()
         preset_type = data.get("type", "model")
         config = data.get("config", {})
 
-        if not old_name or not new_name:
-            return web.json_response({"error": "old_name and new_name are required"}, status=400)
+        try:
+            old_name = _normalize_preset_path(data.get("old_name", ""), allow_none=False)
+            new_name = _normalize_preset_path(data.get("new_name", ""), allow_none=False)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+
         if old_name == new_name:
             merged = load_unbanned_section(_get_primary_section(preset_type))
             names = _format_preset_names(merged, preset_type)
@@ -1408,6 +1513,167 @@ async def rename_preset_endpoint(request):
         return web.json_response({"success": True, "presets": names})
     except Exception as e:
         print(f"[SimpleQwenVL] Rename preset error: {e}")
+        return web.json_response({"error": str(e)}, status=500)
+
+def _add_parent_folders(folders: Dict, path: str) -> None:
+    """Создаёт недостающие родительские папки для пути."""
+    parts = _split_preset_path(path)
+    for i in range(1, len(parts)):
+        folders.setdefault("/".join(parts[:i]), {})
+
+def _preset_names_in_user_file(user_data: Dict) -> List[str]:
+    names = []
+    for sec in _get_sections("prompt"):
+        names.extend(user_data.get(sec, {}).keys())
+    return names
+
+@PromptServer.instance.routes.post("/simpleqwenvl/presets/folder/create")
+async def create_preset_folder_endpoint(request):
+    try:
+        data = await request.json()
+        try:
+            path = _normalize_folder_path(data.get("path", ""))
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+
+        user_data = _read_user_file()
+        folders = user_data.setdefault("_prompt_folders", {})
+        if path in folders:
+            return web.json_response({"error": f"Folder '{path}' already exists"}, status=409)
+
+        _add_parent_folders(folders, path)
+        folders[path] = {}
+        _write_user_file(user_data)
+        invalidate_cache()
+        return web.json_response({"success": True, **_build_preset_tree("prompt")})
+    except Exception as e:
+        print(f"[SimpleQwenVL] Create folder error: {e}")
+        return web.json_response({"error": str(e)}, status=500)
+
+@PromptServer.instance.routes.post("/simpleqwenvl/presets/folder/rename")
+async def rename_preset_folder_endpoint(request):
+    try:
+        data = await request.json()
+        try:
+            old_path = _normalize_folder_path(data.get("old_path", ""))
+            new_path = _normalize_folder_path(data.get("new_path", ""))
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+
+        if old_path == new_path:
+            return web.json_response({"success": True, **_build_preset_tree("prompt")})
+
+        user_data = _read_user_file()
+        folders = user_data.setdefault("_prompt_folders", {})
+        if not any(p == old_path or p.startswith(old_path + "/") for p in folders) and \
+           not any(n.startswith(old_path + "/") for n in _preset_names_in_user_file(user_data)):
+            return web.json_response({"error": f"Folder '{old_path}' not found"}, status=404)
+        if any(p == new_path or p.startswith(new_path + "/") for p in folders) or \
+           any(n.startswith(new_path + "/") for n in _preset_names_in_user_file(user_data)):
+            return web.json_response({"error": f"Folder '{new_path}' already exists"}, status=409)
+
+        prefix = old_path + "/"
+        updated_folders = {}
+        for path, value in folders.items():
+            if path == old_path or path.startswith(prefix):
+                path = new_path + path[len(old_path):]
+            updated_folders[path] = value
+        _add_parent_folders(updated_folders, new_path)
+        user_data["_prompt_folders"] = updated_folders
+
+        for sec in _get_sections("prompt"):
+            section = user_data.get(sec, {})
+            updated_section = {}
+            for name, value in section.items():
+                normalized = "/".join(_split_preset_path(name))
+                if normalized.startswith(prefix):
+                    name = new_path + normalized[len(old_path):]
+                updated_section[name] = value
+            user_data[sec] = updated_section
+
+        _write_user_file(user_data)
+        invalidate_cache()
+        return web.json_response({"success": True, **_build_preset_tree("prompt")})
+    except Exception as e:
+        print(f"[SimpleQwenVL] Rename folder error: {e}")
+        return web.json_response({"error": str(e)}, status=500)
+
+@PromptServer.instance.routes.post("/simpleqwenvl/presets/folder/delete")
+async def delete_preset_folder_endpoint(request):
+    try:
+        data = await request.json()
+        try:
+            path = _normalize_folder_path(data.get("path", ""))
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+
+        mode = data.get("mode", "empty")
+        if mode not in ("empty", "cascade", "move_to_root"):
+            return web.json_response({"error": f"Unknown delete mode: {mode}"}, status=400)
+
+        user_data = _read_user_file()
+        folders = user_data.get("_prompt_folders", {})
+        if path not in folders:
+            return web.json_response({"error": f"Folder '{path}' not found"}, status=404)
+
+        prefix = path + "/"
+        sections = _get_sections("prompt")
+        child_folders = [p for p in folders if p.startswith(prefix)]
+        child_presets = {}
+        for sec in sections:
+            for name, value in user_data.get(sec, {}).items():
+                normalized = "/".join(_split_preset_path(name))
+                if normalized.startswith(prefix):
+                    child_presets.setdefault(normalized, {})[sec] = value
+
+        moved = []
+        skipped = []
+        if mode == "empty":
+            if child_folders or child_presets:
+                return web.json_response({"error": "Folder is not empty"}, status=409)
+        elif mode == "move_to_root":
+            for name, values in child_presets.items():
+                leaf = name.rsplit("/", 1)[-1]
+                if leaf == "None":
+                    skipped.append(name)
+                    continue
+                conflict = False
+                for sec in sections:
+                    for key, value in user_data.get(sec, {}).items():
+                        if "/".join(_split_preset_path(key)) == leaf and value != "BANNED":
+                            conflict = True
+                            break
+                    if conflict:
+                        break
+                if conflict:
+                    skipped.append(name)
+                    continue
+                for sec, value in values.items():
+                    user_data.setdefault(sec, {})[leaf] = value
+                moved.append(name)
+
+        for sec in sections:
+            section = user_data.get(sec, {})
+            for name in list(section):
+                if "/".join(_split_preset_path(name)).startswith(prefix):
+                    del section[name]
+        for subfolder in child_folders:
+            del folders[subfolder]
+        del folders[path]
+
+        _write_user_file(user_data)
+        invalidate_cache()
+        response = {
+            "success": True,
+            "mode": mode,
+            "deleted_presets": sorted(child_presets),
+            "moved": sorted(moved),
+            "skipped": sorted(skipped),
+        }
+        response.update(_build_preset_tree("prompt"))
+        return web.json_response(response)
+    except Exception as e:
+        print(f"[SimpleQwenVL] Delete folder error: {e}")
         return web.json_response({"error": str(e)}, status=500)
 
 # ------------------------------------------------------------------

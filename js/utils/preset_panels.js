@@ -22,12 +22,17 @@ export function attachSaveButtonStyle(node, controlsWidget) {
 }
 
 export function makePresetControlButtons(handlers) {
-    return [
+    const buttons = [];
+    if (handlers.onManage) {
+        buttons.push({ label: "📂 Manage", action: handlers.onManage });
+    }
+    buttons.push(
         { label: "💾 Save",    action: handlers.onSave,   dataAction: SAVE_BUTTON_ACTION },
         { label: "💾 Save As", action: handlers.onSaveAs },
         { label: "✏️ Rename",  action: handlers.onRename },
         { label: "🗑️ Delete", action: handlers.onDelete },
-    ];
+    );
+    return buttons;
 }
 
 export function createPresetControlsWidget(hostNode, buttons) {

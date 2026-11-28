@@ -1,10 +1,2 @@
 system_prompts_user.json
-__pycache__/__init__.cpython-313.pyc
-__pycache__/configurator.cpython-313.pyc
-__pycache__/debug_print.cpython-313.pyc
-__pycache__/deprecated_node.cpython-313.pyc
-__pycache__/ideogram4.cpython-313.pyc
-__pycache__/qwen3vl_node.cpython-313.pyc
-__pycache__/qwen3vl_run.cpython-313.pyc
-__pycache__/utils_node.cpython-313.pyc
-__pycache__/video_fragment_loader.cpython-313.pyc
+__pycache__/
