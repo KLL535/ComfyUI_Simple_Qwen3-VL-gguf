@@ -27,14 +27,30 @@ function makeButton(label, onClick, danger = false, dangerOutline = false) {
         btn.style.borderColor = dangerOutline ? '#e74c3c' : 'var(--border-color,#555)';
     };
     btn.addEventListener('mouseenter', () => {
+        if (btn.disabled) return;
         btn.style.background = danger ? '#e74c3c' : '#4a90e2';
         btn.style.color = '#fff';
         btn.style.borderColor = danger ? '#e74c3c' : '#4a90e2';
     });
-    btn.addEventListener('mouseleave', restore);
+    btn.addEventListener('mouseleave', () => { if (!btn.disabled) restore(); });
     restore();
-    btn.addEventListener('click', (e) => { e.stopPropagation(); onClick(); });
+    btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (btn.disabled) return;
+        onClick();
+    });
     return btn;
+}
+
+function setButtonEnabled(button, enabled) {
+    button.disabled = !enabled;
+    button.style.opacity = enabled ? '1' : '0.4';
+    button.style.cursor = enabled ? 'pointer' : 'default';
+    if (!enabled) {
+        button.style.background = 'var(--comfy-input-bg,#333)';
+        button.style.color = 'var(--input-text,#e0e0e0)';
+        button.style.borderColor = 'var(--border-color,#555)';
+    }
 }
 
 async function fetchJson(url, options) {
@@ -66,6 +82,8 @@ function parentFolder(name) {
 const STORAGE_SPLIT = 'simpleqwenvl.presetManager.splitRatio';
 const STORAGE_PREVIEW = 'simpleqwenvl.presetManager.previewHeight';
 const STORAGE_FONT = 'simpleqwenvl.presetManager.previewFont';
+const STORAGE_PREVIEW_SPLIT = 'simpleqwenvl.presetManager.previewSplit';
+const STORAGE_SORT = 'simpleqwenvl.presetManager.sort';
 const STORAGE_WINDOW = 'simpleqwenvl.presetManager.window.v2';
 const MIN_WINDOW_WIDTH = 640;
 const MIN_WINDOW_HEIGHT = 500;
@@ -116,6 +134,24 @@ function saveWindow(state) {
     try { localStorage.setItem(STORAGE_WINDOW, JSON.stringify(state)); } catch { /* сохранение недоступно */ }
 }
 
+function loadSort() {
+    try {
+        const raw = localStorage.getItem(STORAGE_SORT);
+        if (!raw) return { mode: 'name', asc: true };
+        const data = JSON.parse(raw);
+        return {
+            mode: data && data.mode === 'size' ? 'size' : 'name',
+            asc: data && typeof data.asc === 'boolean' ? data.asc : true,
+        };
+    } catch {
+        return { mode: 'name', asc: true };
+    }
+}
+
+function saveSort(mode, asc) {
+    try { localStorage.setItem(STORAGE_SORT, JSON.stringify({ mode, asc })); } catch { /* сохранение недоступно */ }
+}
+
 export function openPromptPresetFileManager({ currentPath = 'None', onPresetsChanged, onSelect } = {}) {
     const overlay = document.createElement('div');
     overlay.style.cssText =
@@ -124,6 +160,7 @@ export function openPromptPresetFileManager({ currentPath = 'None', onPresetsCha
         'display:flex;align-items:center;justify-content:center;';
 
     const savedWindow = loadWindow();
+    const savedSort = loadSort();
     const windowWidth = clamp(
         finite(savedWindow.width, 780),
         MIN_WINDOW_WIDTH,
@@ -259,7 +296,12 @@ export function openPromptPresetFileManager({ currentPath = 'None', onPresetsCha
         option.textContent = label;
         sortSelect.appendChild(option);
     }
-    const directionButton = makeButton('↑', () => { sortAsc = !sortAsc; renderPresets(); });
+    sortSelect.value = savedSort.mode;
+    const directionButton = makeButton('↑', () => {
+        sortAsc = !sortAsc;
+        saveSort(sortMode, sortAsc);
+        renderPresets();
+    });
     filterBar.appendChild(searchInput);
     filterBar.appendChild(clearFilterButton);
     filterBar.appendChild(sortSelect);
@@ -354,6 +396,7 @@ export function openPromptPresetFileManager({ currentPath = 'None', onPresetsCha
     previewHeader.appendChild(fontControls);
     previewPane.appendChild(previewHeader);
 
+    let previewSplit = clamp(loadSetting(STORAGE_PREVIEW_SPLIT, 0.5), 0.15, 0.85);
     const previewFields = document.createElement('div');
     previewFields.style.cssText = 'flex:1;min-height:0;display:flex;flex-direction:column;gap:3px;';
     const systemLabel = document.createElement('div');
@@ -367,24 +410,57 @@ export function openPromptPresetFileManager({ currentPath = 'None', onPresetsCha
     const userField = document.createElement('textarea');
     for (const field of [systemField, userField]) {
         field.style.cssText =
-            'width:100%;min-height:0;flex:1;resize:none;box-sizing:border-box;' +
+            'width:100%;min-height:0;resize:none;box-sizing:border-box;' +
             `font-family:inherit;font-size:${previewFont}px;line-height:1.35;` +
             'background:var(--comfy-input-bg,#1a1a1a);color:var(--input-text,#e0e0e0);' +
             'border:1px solid var(--border-color,#444);border-radius:3px;padding:4px 6px;';
         field.disabled = true;
     }
+    const fieldsSplitter = document.createElement('div');
+    fieldsSplitter.style.cssText =
+        'flex:none;height:6px;cursor:row-resize;display:flex;align-items:center;justify-content:center;';
+    const fieldsLine = document.createElement('div');
+    fieldsLine.style.cssText = 'width:36px;height:2px;border-radius:2px;background:var(--border-color,#555);';
+    fieldsSplitter.appendChild(fieldsLine);
+
+    function applyPreviewSplit(ratio) {
+        systemField.style.flex = `${ratio} 1 0`;
+        userField.style.flex = `${1 - ratio} 1 0`;
+    }
+    applyPreviewSplit(previewSplit);
+
     previewFields.appendChild(systemLabel);
     previewFields.appendChild(systemField);
+    previewFields.appendChild(fieldsSplitter);
     previewFields.appendChild(userLabel);
     previewFields.appendChild(userField);
     previewPane.appendChild(previewFields);
 
-    const editActions = document.createElement('div');
-    editActions.style.cssText = 'display:none;gap:4px;flex:none;justify-content:flex-end;';
-    editActions.appendChild(makeButton('Revert', () => revertPreview()));
-    editActions.appendChild(makeButton('Save', () => savePreview()));
-    editActions.appendChild(makeButton('Save As', () => savePreviewAs()));
-    previewPane.appendChild(editActions);
+    fieldsSplitter.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        ignoreOverlayClick = true;
+        const startY = e.clientY;
+        const startSystem = systemField.getBoundingClientRect().height;
+        const total = Math.max(40, startSystem + userField.getBoundingClientRect().height);
+        const minField = Math.min(20, total / 4);
+        document.body.style.userSelect = 'none';
+        const move = (ev) => {
+            const systemHeight = clamp(startSystem + ev.clientY - startY, minField, total - minField);
+            previewSplit = systemHeight / total;
+            applyPreviewSplit(previewSplit);
+            saveSetting(STORAGE_PREVIEW_SPLIT, previewSplit);
+        };
+        const up = () => {
+            document.removeEventListener('pointermove', move);
+            document.removeEventListener('pointerup', up);
+            document.body.style.userSelect = '';
+            saveSetting(STORAGE_PREVIEW_SPLIT, previewSplit);
+            setTimeout(() => { ignoreOverlayClick = false; }, 0);
+        };
+        document.addEventListener('pointermove', move);
+        document.addEventListener('pointerup', up);
+    });
+
     dialog.appendChild(previewPane);
 
     const previewGrip = document.createElement('div');
@@ -424,14 +500,27 @@ export function openPromptPresetFileManager({ currentPath = 'None', onPresetsCha
         'margin-top:8px;min-height:16px;max-height:54px;overflow:auto;' +
         'font-size:11px;color:#9ecbff;white-space:pre-wrap;word-break:break-word;';
     dialog.appendChild(statusEl);
+    const bottomRow = document.createElement('div');
+    bottomRow.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:4px;';
     const shortcutsEl = document.createElement('div');
     shortcutsEl.textContent =
         'Ctrl+click select · Shift+click range · Ctrl+A all · F2 rename · Del delete · ' +
         'Enter open · Alt+drag copy · Ctrl+S save · Ctrl+Shift+S save as · Esc close';
     shortcutsEl.style.cssText =
-        'margin-top:4px;font-size:10px;opacity:0.55;white-space:nowrap;' +
+        'flex:1;min-width:0;font-size:10px;opacity:0.55;white-space:nowrap;' +
         'overflow:hidden;text-overflow:ellipsis;';
-    dialog.appendChild(shortcutsEl);
+    const buttonPool = document.createElement('div');
+    buttonPool.style.cssText = 'display:flex;gap:4px;flex:none;';
+    const newButton = makeButton('New', () => createNewPreset());
+    const revertButton = makeButton('Revert', () => revertPreview());
+    const saveButton = makeButton('Save', () => savePreview());
+    const saveAsButton = makeButton('Save As', () => savePreviewAs());
+    for (const button of [newButton, revertButton, saveButton, saveAsButton]) {
+        buttonPool.appendChild(button);
+    }
+    bottomRow.appendChild(shortcutsEl);
+    bottomRow.appendChild(buttonPool);
+    dialog.appendChild(bottomRow);
 
     const resizeHandles = [
         { id: 'n', cursor: 'ns-resize', box: 'left:0;right:0;top:0;height:6px;' },
@@ -511,8 +600,8 @@ export function openPromptPresetFileManager({ currentPath = 'None', onPresetsCha
     let sizes = {};
     let previews = {};
     let searchNames = null;
-    let sortMode = 'name';
-    let sortAsc = true;
+    let sortMode = savedSort.mode;
+    let sortAsc = savedSort.asc;
     let selected = new Set();
     let anchorName = null;
     let searchTimer = null;
@@ -546,12 +635,16 @@ export function openPromptPresetFileManager({ currentPath = 'None', onPresetsCha
             userField.value !== previewBaseline.user_prompt_template;
     }
 
-    function updateEditActions() {
-        editActions.style.display = isPreviewDirty() ? 'flex' : 'none';
+    function updateButtonStates() {
+        const dirty = isPreviewDirty();
+        setButtonEnabled(newButton, !dirty);
+        setButtonEnabled(revertButton, dirty);
+        setButtonEnabled(saveButton, dirty);
+        setButtonEnabled(saveAsButton, dirty);
     }
 
-    systemField.addEventListener('input', updateEditActions);
-    userField.addEventListener('input', updateEditActions);
+    systemField.addEventListener('input', updateButtonStates);
+    userField.addEventListener('input', updateButtonStates);
 
     function setPreviewEnabled(enabled) {
         systemField.disabled = !enabled;
@@ -560,7 +653,7 @@ export function openPromptPresetFileManager({ currentPath = 'None', onPresetsCha
             systemField.value = '';
             userField.value = '';
             previewBaseline = { system_prompt: '', user_prompt_template: '' };
-            updateEditActions();
+            updateButtonStates();
         }
     }
 
@@ -571,7 +664,7 @@ export function openPromptPresetFileManager({ currentPath = 'None', onPresetsCha
         };
         systemField.value = previewBaseline.system_prompt;
         userField.value = previewBaseline.user_prompt_template;
-        updateEditActions();
+        updateButtonStates();
     }
 
     function ensurePreviewClean() {
@@ -597,7 +690,7 @@ export function openPromptPresetFileManager({ currentPath = 'None', onPresetsCha
         systemField.value = '';
         userField.value = '';
         previewBaseline = { system_prompt: '', user_prompt_template: '' };
-        updateEditActions();
+        updateButtonStates();
         try {
             const data = await fetchJson(
                 `/simpleqwenvl/presets/get?name=${encodeURIComponent(name)}&type=prompt`
@@ -616,6 +709,7 @@ export function openPromptPresetFileManager({ currentPath = 'None', onPresetsCha
     }
 
     async function savePreview() {
+        if (!isPreviewDirty()) return;
         const name = previewName || singleSelected();
         if (!name) {
             setStatus('Select a preset first');
@@ -635,6 +729,7 @@ export function openPromptPresetFileManager({ currentPath = 'None', onPresetsCha
     }
 
     async function savePreviewAs() {
+        if (!isPreviewDirty()) return;
         const current = previewName || singleSelected() || '';
         const idx = current.lastIndexOf('/');
         const defaultFolder = idx >= 0 ? current.slice(0, idx) : '';
@@ -666,6 +761,38 @@ export function openPromptPresetFileManager({ currentPath = 'None', onPresetsCha
         });
     }
 
+    function uniqueNewName(baseName) {
+        const leaf = baseName.trim() || 'New preset';
+        const exists = candidate => presets.includes(
+            selectedFolder ? `${selectedFolder}/${candidate}` : candidate
+        );
+        if (!exists(leaf)) return leaf;
+        let index = 1;
+        while (exists(`${leaf} (${index})`)) index++;
+        return `${leaf} (${index})`;
+    }
+
+    function createNewPreset() {
+        showPromptDialog('New preset', uniqueNewName('New preset'), async (value) => {
+            const leaf = uniqueNewName(value);
+            const name = selectedFolder ? `${selectedFolder}/${leaf}` : leaf;
+            try {
+                await postPreset('save', {
+                    type: 'prompt',
+                    name,
+                    config: { system_prompt: '', user_prompt_template: '' },
+                });
+                selected = new Set([name]);
+                anchorName = name;
+                await refresh();
+                systemField.focus();
+                setStatus(`Created ${name}`);
+            } catch (e) {
+                setStatus(e.message || 'Create failed');
+            }
+        });
+    }
+
     function close() {
         saveWindow(currentWindow());
         if (document.body.contains(overlay)) document.body.removeChild(overlay);
@@ -681,10 +808,19 @@ export function openPromptPresetFileManager({ currentPath = 'None', onPresetsCha
             `color:${active ? '#fff' : 'var(--input-text,#e0e0e0)'};`;
     }
 
-    function row(text, active, onClick) {
+    function row(text, active, onClick, count) {
         const el = document.createElement('div');
-        el.textContent = text;
         el.style.cssText = rowStyle(active);
+        const label = document.createElement('span');
+        label.textContent = text;
+        label.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+        if (count !== undefined) {
+            const badge = document.createElement('span');
+            badge.textContent = ` ${count}`;
+            badge.style.cssText = 'margin-left:6px;font-size:10px;opacity:0.5;';
+            label.appendChild(badge);
+        }
+        el.appendChild(label);
         el.addEventListener('click', (e) => { e.stopPropagation(); onClick(); });
         return el;
     }
@@ -727,6 +863,14 @@ export function openPromptPresetFileManager({ currentPath = 'None', onPresetsCha
         return selected.size === 1 ? [...selected][0] : null;
     }
 
+    function updatePresetHighlights() {
+        for (const el of presetList.querySelectorAll('[data-preset-name]')) {
+            const active = selected.has(el.dataset.presetName);
+            el.style.background = active ? '#4a90e2' : 'transparent';
+            el.style.color = active ? '#fff' : 'var(--input-text,#e0e0e0)';
+        }
+    }
+
     function renderFolders() {
         folderList.replaceChildren();
         const root = row('📁 Root', selectedFolder === '', async () => {
@@ -738,7 +882,7 @@ export function openPromptPresetFileManager({ currentPath = 'None', onPresetsCha
             renderFolders();
             renderPresets();
             updatePreview();
-        });
+        }, presets.filter(name => parentFolder(name) === '').length);
         makeDropTarget(root, '');
         folderList.appendChild(root);
 
@@ -752,8 +896,8 @@ export function openPromptPresetFileManager({ currentPath = 'None', onPresetsCha
                 renderFolders();
                 renderPresets();
                 updatePreview();
-            });
-            el.style.paddingLeft = `${6 + folder.depth * 14}px`;
+            }, presets.filter(name => parentFolder(name) === folder.path).length);
+            el.style.paddingLeft = `${6 + (folder.depth + 1) * 14}px`;
             makeDropTarget(el, folder.path);
 
             const actions = document.createElement('span');
@@ -819,8 +963,9 @@ export function openPromptPresetFileManager({ currentPath = 'None', onPresetsCha
                     selected = new Set([name]);
                     anchorName = name;
                 }
-                renderPresets();
+                updatePresetHighlights();
                 if (selected.size > 1) setStatus(`${selected.size} presets selected`);
+                else setStatus('');
                 updatePreview();
             });
             el.dataset.presetName = name;
@@ -879,7 +1024,11 @@ export function openPromptPresetFileManager({ currentPath = 'None', onPresetsCha
         }, 200);
     });
 
-    sortSelect.addEventListener('change', () => { sortMode = sortSelect.value; renderPresets(); });
+    sortSelect.addEventListener('change', () => {
+        sortMode = sortSelect.value;
+        saveSort(sortMode, sortAsc);
+        renderPresets();
+    });
 
     async function refresh() {
         if (isPreviewDirty()) setPreviewText(previewBaseline);
@@ -1141,6 +1290,7 @@ export function openPromptPresetFileManager({ currentPath = 'None', onPresetsCha
         close();
     });
 
+    updateButtonStates();
     refresh().catch(e => {
         console.error(e);
         setStatus(e.message || 'Failed to load preset folders');
