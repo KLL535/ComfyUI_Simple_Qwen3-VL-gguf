@@ -1,4 +1,20 @@
 # Nightly
+
+## Preset Manager (2026-11-28)
+- Virtual folder hierarchy for prompt presets: nested and empty folders, per-folder preset counters.
+- `📂 Manage` modal with a folder tree and a preset list; name/text filter and sorting by name or text length are remembered between sessions.
+- Token estimate column (`~N tok`) next to each preset.
+- Presets can be dragged to a folder to move, Alt+dragged to copy with `(copy1)`/`(copy2)` suffixes, opened by double-click, and managed from a right-click menu.
+- Multi-selection with Ctrl+click, Shift+click and Ctrl+A; F2 / Delete / Enter / Ctrl+S / Ctrl+Shift+S shortcuts.
+- Deleting a non-empty folder offers "Move presets to Root" or "Delete all"; name conflicts are skipped and reported.
+- Editable preview with two prompt fields, a `New / Revert / Save / Save As` bar, folder-aware Save As, A−/A+ font controls and a draggable field splitter.
+- Movable and resizable manager window; panel splitter, preview height, font size and layout persist in localStorage.
+- Backward compatible: existing flat presets stay at Root, built-in prompts are unchanged, no new dependencies.
+
+Screenshots:
+![Folder tree and counters](docs/screenshots/01-manager-tree.png)
+
+
 - `debug` output now appends llama.cpp's native `prefill`/`eval` tok/sec, so the net generation rate no longer needs `verbose=true`.
 - Add pipe to batch modes.
 - New batch modes.
