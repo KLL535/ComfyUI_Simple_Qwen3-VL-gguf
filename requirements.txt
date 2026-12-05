@@ -1,4 +1,4 @@
-llama-cpp-python>=0.3.17
+llama-cpp-python>=0.4.10
 pillow
 json_repair
 colorama
