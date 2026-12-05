@@ -1,9 +1,9 @@
-Simple gguf LLM JoyCaption, Qwen3-3.8, Gemma4, Muse-Glimmer and others model loader for Comfy-UI.
+Simple gguf LLM JoyCaption, Qwen3-Qwen4, Gemma4, Muse-Glimmer and others model loader for Comfy-UI.
 
 # Why need this version?
 This version was created to meet my requirements:
 1. The model must support gguf (gguf models run faster than transformer models).
-2. The model must support the Qwen3-VL, Qwen3.5-3.8, Qwen4, Gemma4 multimodal model.
+2. The model must support the Qwen3-VL, Qwen3, Qwen4, Gemma4 multimodal model.
 3. The node should be easily adaptable to work with any new released model.
 4. After running, the node must be completely cleared from memory, leaving no garbage behind. This is important. Next come very resource-intensive processes that require ALL the memory. (Yes, the model will have to be reloaded every time, but this is better than storing the model as dead weight while heavier tasks suffer from lack of memory and run slower).
 In the latest update added a new `keep_vram` mode, which allows you to keep the model from being unloaded from memory. Convenient for small models and batch modes.
@@ -428,6 +428,7 @@ Controls for *_batch modes (set via config_override)
 - `conditioning`: *CONDITIONING* - For embedding mode only
 - `system preset`: *STRING* - Current system prompt (if you want to keep it)
 - `user preset`: *STRING* - Current user prompt (if you want to keep it)
+- `reasoning`: *STRING* - Qwen4 reasoning/thinking content (empty for other models or when `qwen4_keep_reasoning` is false)
 
 </details>
 
@@ -538,6 +539,21 @@ Possible model configurations that can be passed to the `config_override` input.
 | add_frame_id | string | "" | Template to label video frames: `\n[Frame {num}]:`. Useful for video understanding tasks | 
 | add_audio_id | string | "" | Template to label audio files: `\n[Audio {num}]:`. For multi-audio scenarios | 
 
+🪷 Qwen4
+
+These fields only take effect when `chat_handler = "qwen4"`. They are ignored by every other handler, so they can stay in a shared preset without affecting Qwen3/Qwen3.5/Gemma4 workflows. See the [Qwen4 section](#qwen4-detailed-settings) below for the full interaction rules.
+
+| Field | Type | Default | Description |
+|--------|--------|--------|--------|
+| qwen4_reasoning_effort | dropdown | high | Reasoning effort written into the Qwen4 GGUF chat template: `off`, `low`, `high` (template default), `xhigh`. `medium` and `max` are rejected by the template. Ignored when `enable_thinking = false` (which always forces `off`) |
+| qwen4_preserve_thinking | bool | True | Template variable `preserve_thinking`. `True` keeps reasoning from earlier assistant turns in the rendered history; `False` keeps it only on and after the last user turn |
+| qwen4_reasoning_budget | int | -1 | Hard cap on reasoning tokens (`reasoning_budget`). `-1` = no separate limit, `0` = start the answer immediately. `max_tokens` still limits the whole reply |
+| qwen4_reasoning_start_in_prompt | bool | True | Tells the engine the template already opened `<think>` in the prompt. Keep `True` for the stock Qwen4 template |
+| qwen4_reasoning_start | string | `<think>` | Reasoning start marker used for streaming and output splitting |
+| qwen4_reasoning_end | string | `</think>` | Reasoning end marker. The tokenizer keeps it visible across streaming chunks |
+| qwen4_reasoning_budget_message | string | "" | Optional message inserted before `reasoning_end` when the reasoning budget is exhausted |
+| qwen4_keep_reasoning | bool | True | Return `reasoning_content` in the result and on the `reasoning` output socket |
+
 💬 Prompt Template
 
 | Field | Type | Default | Description |
@@ -559,6 +575,12 @@ Possible model configurations that can be passed to the `config_override` input.
 | audio_sample_rate | int | 0 | Target sampling frequency for audio resampling. 0 = not set (keep original) | 
 | image_quality | int | 95 | JPEG quality (1-100) when encoding images to data URIs. Higher = better quality, larger size |
 | frame_quality | int | 75 | JPEG quality (1-100) when encoding video frames. Lower than images to save space |
+| video_mode | dropdown | images | `native` = send the video to llama.cpp (requires ffmpeg and a video-capable model; Qwen4 sends a `data:video` URL). `images` = extract frames and send them as images |
+| video_fps_target | float | 1.0 | Target frames per second for native video. Lower (0.5-2.0) saves VRAM/context, higher (15-30) captures fast motion. Qwen4 reference uses 1.0 |
+| video_timestamp_interval_ms | int | 5000 | Interval between timestamp markers injected into the native video stream. 0 disables timestamps |
+| video_ffmpeg_bin_dir | string | "" | Directory containing `ffmpeg` and `ffprobe`. Qwen4: required for MP4/WebM/M4S video chat; empty uses PATH |
+| allow_video | bool | True | Allow video input in the multimodal handler. Qwen4 samples clips into frames via the projector |
+| video_no_soundtrack | bool | True | Qwen4: use video frames only, ignore the audio soundtrack |
 
 ⚡ Speculative Decoding
 
@@ -571,7 +593,10 @@ Speculative decoding accelerates text generation by using a draft model (or stat
 | draft_n_max | int | 2 | Maximum number of draft tokens to generate per step. `Recommended: 2 for MTP`, `7 for DFlash/DSpark`. Higher values increase potential speedup but reduce acceptance rate. Must be ≤ `n_batch - 1`. |
 | draft_p_min | float | 0.0 | Minimum probability threshold to accept a draft token. `0.0` = accept all. For `DFlash/DFlash2`, filters transition probability. For DSpark, filters acceptance confidence. |
 | draft_model_path | string | "" | Path to external draft GGUF model. Required for DFlash (4) and DSpark (5). Leave empty for built-in MTP (3) or N-gram (7/8). The draft model vocabulary and embedding dimensions must match the target model. |
-| draft_n_gpu_layers | int | -1 | **[External model only]** Number of layers to offload for the external draft model. `-1` = all layers on GPU, `0` = CPU only. Only used when `draft_model_path` is specified. |
+| draft_n_gpu_layers | int | -1 | **[External model only]** Number of layers to offload for the external draft model. `-1` = all layers on GPU, `0` = CPU only. Only used when `draft_model_path` is specified. Qwen4: `-1` is sent as `"all"` |
+| draft_n_ubatch | int | 0 | Physical micro-batch of the draft model. `0` = inherit the target `n_ubatch`. Qwen4: 128 works in the reference benchmark |
+| draft_cpu_moe | bool | False | Keep all draft experts on CPU. Qwen4: keep `False` so the MTP experts stay on GPU |
+| draft_n_cpu_moe | int | 0 | Number of draft layers whose experts stay on CPU. `0` = GPU. Qwen4: 0 is recommended |
 | draft_backend_sampling | bool | True | **[External model only]** Use backend vocabulary sampler for draft tokens. Recommended `True` for `DFlash v1` and `DSpark` with large vocabularies. `DFlash2` reads its compact selector output directly and ignores this setting. |
 | ngram_size_n | int | 8 | **[N-gram only]** Size of the n-gram window (N).** Defines how many previous tokens to match when searching for continuations in the generated text history. |
 | ngram_size_m | int | 16 | **[N-gram only]** Maximum length of the draft continuation (M).** How many tokens ahead to propose when a matching n-gram pattern is found. Longer drafts can be faster for highly repetitive output (code, JSON, templates). |
@@ -602,6 +627,11 @@ Speculative decoding accelerates text generation by using a draft model (or stat
 | verbose | bool | False | Enable verbose logging from llama.cpp. Prints detailed inference info to console |
 | debug | bool | True | Enable timing output for each stage in console. Shows metrics [DEBUG] inference 80.11 tok/sec 1812 tokens: 22.619s; when llama-cpp-python exposes perf counters the same line ends with the native prefill/eval tok/sec |
 | debug_output | bool | False | Print final LLM text output to console | 
+| debug_reasoning | bool | False | Qwen4: print reasoning length, the `</think>` boundary and reasoning tokens to console |
+| debug_usage | bool | False | Qwen4: print prompt/completion/cached tokens, elapsed time, prefill and eval speed |
+| debug_spec_stats | bool | False | Qwen4: print the full `last_speculative_stats` dict (acceptance, timings, sustained tok/s) |
+| debug_native_log | bool | False | Qwen4: raise llama.cpp log verbosity for this inference instead of using `verbose = true` |
+| debug_log_filters | string | "" | Qwen4: comma-separated log filter substrings passed to `llama_cpp._logger.set_log_filters` |
 | raw_output | bool | False | Disable output.strip(). Keeps leading/trailing whitespaces in response | 
 | streaming_mode | bool | False | Enables token streaming to allow interrupting generation via the ComfyUI 'Interrupt' button. Adds a negligible overhead (~1%), but guarantees you can manually stop long responses. Recommended if you often need to cancel generations. Ignore in subprocess mode | 
 | clearing_cache | bool | True | Clear cache to prevent execution freezing during heavy memory activity | 
@@ -642,6 +672,107 @@ add_vision_id with auto mode calculates: True if (num_images != 1 or num_videos 
 pool_size default (4194304 = 4MB) works for most models. If you encounter ggml_new_object: not enough space, increase to 8MB (8388608) or 16MB (16777216).
 
 </details>
+
+# Qwen4 (detailed settings)
+
+Qwen4 support is built on `llama-cpp-python >= 0.4.10` and the day-one Qwen4 multimodal release. It uses a **single loading path** for both of the common setups:
+
+- **main GGUF + mmproj** (text, image and video chat), and
+- **main GGUF + mmproj + external MTP draft** (adds speculative decoding).
+
+The PLE (n-gram embedding) table is expected to be **inside the main GGUF**, so there is no separate shard field. Select `chat_handler = "qwen4"` and set `mmproj_path` to the BF16 projector.
+
+## How Qwen4 reuses the existing groups
+
+Qwen4 does not replace the old settings — it reads most of them from the groups they already live in. Only the genuinely new controls sit in the `🪷 Qwen4` group. This means a single preset can hold Qwen3/Qwen3.5/Gemma4 and Qwen4 values side by side; the Qwen4-only fields are ignored by other handlers, and the shared fields keep their normal meaning.
+
+| Existing group | Field | Role for Qwen4 | Recommended value |
+|---|---|---|---|
+| 📁 Model & Paths | `mmproj_path` | Vision projector (`mmproj-BF16.gguf`) | required |
+| 🗄️ Memory & Context | `n_ctx` | Shared by images, sampled frames, history and reply | 20480 |
+| 🗄️ Memory & Context | `n_batch` | Prompt processing batch | 256 |
+| 🗄️ Memory & Context | `n_ubatch` | Physical micro-batch; the MTP draft inherits it | 128 |
+| 🎲 Sampling & Generation | `max_tokens` | Limits the **whole** reply, reasoning included | 2048+ |
+| 🎲 Sampling & Generation | `temperature`, `seed` | Deterministic defaults used by the reference examples | 0.0 / 42 |
+| 🎲 Sampling & Generation | `enable_thinking` | Master switch: `false` forces effort `off` | see below |
+| ⚙️ Hardware | `n_gpu_layers` | Full offload | `all` (-1) |
+| ⚙️ Hardware | `n_cpu_moe` | Experts kept on CPU to fit VRAM | 9 (image) / 10 (text + MTP) |
+| 💬 Chat | `chat_handler` | Selects the Qwen4 path | `qwen4` |
+| 🖼️ Multimodal | `image_max_tokens` | Image token budget | 384 |
+| 🖼️ Multimodal | `video_fps_target` | Native video sampling rate | 1.0 |
+| ⚡ Speculative | `speculative_enabled`, `speculative_type`, `draft_model_path`, `draft_n_max`, `draft_n_gpu_layers` | External MTP (`3=MTP`, `mtp-Q8_0.gguf`) | on / 3 / path / 1 / all |
+| 🛠️ Debug | `debug`, `debug_output`, `verbose` | Base console output | as needed |
+
+## Reasoning effort and how it interacts with `enable_thinking`
+
+The Qwen4 GGUF chat template accepts **four** effort levels: `off`, `low`, `high` (template default) and `xhigh`. `medium` and `max` are rejected by the template with an exception, so they are not offered.
+
+`enable_thinking` (from the Sampling group) and `qwen4_reasoning_effort` (from the Qwen4 group) are combined into one consistent pair before rendering, so the template never sees a conflict:
+
+| `enable_thinking` | `qwen4_reasoning_effort` | Value sent to the template |
+|---|---|---|
+| `false` | anything | `enable_thinking=false`, `reasoning_effort=off` |
+| `true` | `off` | `enable_thinking=false`, `reasoning_effort=off` |
+| `true` | `low` / `high` / `xhigh` | `enable_thinking=true`, `reasoning_effort=<level>` |
+
+This mirrors the upstream behaviour: the template opens `<think>` at the chosen effort, or prefills `<think></think>` when the effort is `off`.
+
+`qwen4_reasoning_budget` is a **separate, hard token cap** applied by the engine (`reasoning_budget`), not by the template:
+
+- `-1` — no separate limit (the template effort alone decides how long the model thinks);
+- `0` — start the answer immediately;
+- `N > 0` — stop reasoning after N tokens and continue with the answer.
+
+`max_tokens` still bounds the entire reply, so a large reasoning budget with a small `max_tokens` will simply truncate the answer. `qwen4_reasoning_budget_message` is inserted before `reasoning_end` when the budget runs out.
+
+`qwen4_preserve_thinking` controls the template's `preserve_thinking` variable: with `true`, reasoning from earlier assistant turns is kept when the history is rendered; with `false`, only the turns on and after the last user message keep their reasoning.
+
+## Streaming, the `</think>` boundary and the `reasoning` output
+
+The Qwen4 `</think>` token can be split across two streaming chunks. The node installs a small tokenizer wrapper that re-inserts the marker so the boundary is never lost. Reasoning is collected from `reasoning_content` (and from the text between `qwen4_reasoning_start` / `qwen4_reasoning_end` when the engine returns it inline), then:
+
+- the answer is written to `text` with the reasoning block removed, and
+- the reasoning is written to the new `reasoning` output (and kept in the result dict) when `qwen4_keep_reasoning` is true.
+
+`remove_thinking` and `answer_delimiter` keep working on `text` exactly as before; they are applied after the Qwen4 split, so they no longer need to strip `<think>` themselves for Qwen4.
+
+## MTP / speculative decoding with Qwen4
+
+Qwen4 external MTP is enabled with `speculative_enabled = true`, `speculative_type = 3=MTP`, `draft_model_path = mtp-Q8_0.gguf`, `draft_n_max = 1` and `draft_n_gpu_layers = -1` (sent as `"all"`). Unlike the generic rule, **speculative decoding is not disabled for media** on the Qwen4 path — the reference image benchmark runs the projector and the MTP draft together.
+
+The draft controls added for Qwen4 are:
+
+- `draft_n_ubatch` — physical micro-batch of the draft; `0` inherits the target `n_ubatch` (128 in the reference);
+- `draft_cpu_moe` / `draft_n_cpu_moe` — keep the draft experts on GPU (both `false` / `0`), which the benchmark shows is faster than moving them to CPU.
+
+When speculative decoding is on, `debug_spec_stats` prints the full `last_speculative_stats` (accepted/verified, acceptance rate, mean accepted length, sustained tok/s and phase timings) instead of the short one-line summary.
+
+## Video with Qwen4
+
+Native video (`video_mode = native`) sends a `data:video/...;base64,...` URL to the handler, which samples frames with ffmpeg. This requires:
+
+- `video_ffmpeg_bin_dir` pointing at the folder with `ffmpeg` and `ffprobe` (or both on PATH), and
+- `allow_video = true` and a video-capable projector.
+
+`video_no_soundtrack = true` (default) uses frames only. `video_fps_target` and `video_timestamp_interval_ms` control how many frames and how often timestamps are injected; both increase token usage, so keep `n_ctx` large enough. The `images` video mode is unchanged and still extracts frames locally with OpenCV.
+
+## Console debug output
+
+The new debug switches are independent and additive on top of the existing `debug` / `debug_output` / `verbose`:
+
+| Switch | What it prints |
+|---|---|
+| `debug_reasoning` | `[Qwen4][reasoning] chars=... budget=... end_marker=...` plus a short preview |
+| `debug_usage` | `[Qwen4][usage] prompt=... cached=... completion=... total=... elapsed=...` with native prefill/eval tok/s |
+| `debug_spec_stats` | `[Qwen4][spec] drafted=... verified=... accepted=...` with acceptance and timings |
+| `debug_native_log` | Raises llama.cpp verbosity to DEBUG for the request and restores it afterwards |
+| `debug_log_filters` | Comma-separated substrings forwarded to `llama_cpp._logger.set_log_filters` |
+
+`debug_native_log` is preferred over `verbose = true` because it does not dump the whole GGUF metadata and rendered prompt on every run.
+
+## VRAM note
+
+The upstream Qwen4 benchmarks use a 32 GB RTX 5090. On a 24 GB RTX 3090 the Q8_0 main model + BF16 projector + Q8_0 MTP draft may not fit; raise `n_cpu_moe` or switch to a Q6_K / Q4_K_M main quant before assuming the reference values apply.
 
 ## Configuration Files & Presets
 
