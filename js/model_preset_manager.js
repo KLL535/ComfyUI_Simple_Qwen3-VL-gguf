@@ -13,6 +13,7 @@ const GROUP_HEADERS = [
     "🎲 Sampling & Generation",
     "⚙️ Hardware & Acceleration",
     "💬 Chat, Prompts & Variables",
+    "🪷 Qwen4",
     "📝 Prompt Template",
     "🖼️ Multimodal & Media",
     "⚡ Speculative Decoding",
@@ -25,6 +26,7 @@ const HEADER_COLORS = {
     "🎲 Sampling & Generation": "#f59e0b",
     "⚙️ Hardware & Acceleration": "#10b981",
     "💬 Chat, Prompts & Variables": "#f43f5e",
+    "🪷 Qwen4": "#a855f7",
     "📝 Prompt Template": "#d946ef",
     "🖼️ Multimodal & Media": "#06b6d4",
     "⚡ Speculative Decoding": "#eab308",
@@ -38,11 +40,12 @@ const GROUP_FIELDS = {
     "🎲 Sampling & Generation": ["max_tokens", "temperature", "top_p", "min_p", "top_k", "repeat_penalty", "presence_penalty", "frequency_penalty", "enable_thinking", "remove_thinking", "answer_delimiter", "force_reasoning", "words_to_ban"],
     "⚙️ Hardware & Acceleration": ["n_gpu_layers", "n_cpu_moe", "cpu_moe", "n_threads", "flash_attn_type", "split_mode", "main_gpu", "cuda_device", "tensor_split"],
     "💬 Chat, Prompts & Variables": ["chat_handler", "chat_format", "chat_format_from_gguf", "system_prompt_default", "system_preset_to_user_prompt", "user_prompt_after_content", "enable_variables", "add_vision_id", "add_image_id", "add_frame_id", "add_audio_id"],
+    "🪷 Qwen4": ["qwen4_reasoning_effort", "qwen4_preserve_thinking", "qwen4_reasoning_budget", "qwen4_reasoning_start_in_prompt", "qwen4_reasoning_start", "qwen4_reasoning_end", "qwen4_reasoning_budget_message", "qwen4_keep_reasoning"],
     "📝 Prompt Template": ["raw_mode", "prompt_template", "stop"],
-    "🖼️ Multimodal & Media": ["force_mmproj", "image_min_tokens", "image_max_tokens", "max_images", "max_frames", "max_audios", "audio_sample_rate", "image_quality", "frame_quality", "video_mode", "video_fps_target", "video_timestamp_interval_ms", "mmproj_batch_max_tokens"],
-    "⚡ Speculative Decoding": ["speculative_enabled", "speculative_type", "draft_n_max", "draft_p_min", "draft_model_path", "draft_n_gpu_layers", "draft_backend_sampling", "ngram_size_n", "ngram_size_m", "ngram_min_hits", "ngram_max_entries_per_key", "ctx_checkpoints", "checkpoint_on_device"],
+    "🖼️ Multimodal & Media": ["force_mmproj", "image_min_tokens", "image_max_tokens", "max_images", "max_frames", "max_audios", "audio_sample_rate", "image_quality", "frame_quality", "video_mode", "video_fps_target", "video_timestamp_interval_ms", "video_ffmpeg_bin_dir", "allow_video", "video_no_soundtrack", "mmproj_batch_max_tokens"],
+    "⚡ Speculative Decoding": ["speculative_enabled", "speculative_type", "draft_n_max", "draft_p_min", "draft_model_path", "draft_n_gpu_layers", "draft_n_ubatch", "draft_cpu_moe", "draft_n_cpu_moe", "draft_backend_sampling", "ngram_size_n", "ngram_size_m", "ngram_min_hits", "ngram_max_entries_per_key", "ctx_checkpoints", "checkpoint_on_device"],
     "🔢 Embeddings & TTS": ["extract_embedding", "pooling_type", "tokenizer_path", "embedding_scale", "convert_emb_to_cond", "extract_tts", "mmproj_use_gpu", "mmproj_flash_attn", "language"],
-    "🛠️ Debug, System & Advanced": ["verbose", "debug", "debug_output", "raw_output", "streaming_mode", "clearing_cache", "force_gc_start", "force_gc_unload", "script", "extra"]
+    "🛠️ Debug, System & Advanced": ["verbose", "debug", "debug_output", "debug_reasoning", "debug_usage", "debug_spec_stats", "debug_native_log", "debug_log_filters", "raw_output", "streaming_mode", "clearing_cache", "force_gc_start", "force_gc_unload", "script", "extra"]
 };
 const GROUP_BUTTONS = [
     { icon: "📁", name: "📁 Model & Paths", title: "Model & Paths" },
@@ -50,6 +53,7 @@ const GROUP_BUTTONS = [
     { icon: "🎲", name: "🎲 Sampling & Generation", title: "Sampling & Generation" },
     { icon: "⚙️", name: "⚙️ Hardware & Acceleration", title: "Hardware & Acceleration" },
     { icon: "💬", name: "💬 Chat, Prompts & Variables", title: "Chat, Prompts & Variables" },
+    { icon: "🪷", name: "🪷 Qwen4", title: "Qwen4" },
     { icon: "📝", name: "📝 Prompt Template", title: "Prompt Template" },
     { icon: "🖼️", name: "🖼️ Multimodal & Media", title: "Multimodal & Media" },
     { icon: "⚡", name: "⚡ Speculative Decoding", title: "Speculative Decoding" },

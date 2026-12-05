@@ -878,7 +878,7 @@ def run_script_subprocess(script_name, config, timeout=300):
 def run_inference_pipeline(script_name, config, mode="subprocess", gccollect = False, debug = False):
     global _current_module
     if not script_name:
-        return "[ERROR] Script name is not defined", None, None
+        return "[ERROR] Script name is not defined", None, None, ""
     try:
 
         data = None
@@ -891,7 +891,7 @@ def run_inference_pipeline(script_name, config, mode="subprocess", gccollect = F
             if script_name == "qwen3vl_run.py":
                 module = qwen3vl_run
             else:
-                return f"[ERROR] Direct execution not supported for script '{script_name}'", None, None
+                return f"[ERROR] Direct execution not supported for script '{script_name}'", None, None, ""
 
             #Другой скрипт выбран - выгружаем все
             if _current_module is not None and _current_module != module:
@@ -907,6 +907,7 @@ def run_inference_pipeline(script_name, config, mode="subprocess", gccollect = F
         #Обработка результата
         if result.get("status") == "success":
             text = result.get("output", "")
+            reasoning = result.get("reasoning", "")
             data_type = result.get("data_type", 0)
 
             if mode == "subprocess":
@@ -967,7 +968,7 @@ def run_inference_pipeline(script_name, config, mode="subprocess", gccollect = F
                 except Exception as e:
                     print(f"[ERROR] Failed to convert TTS bytes to ComfyUI format: {e}", file=sys.stderr)
 
-            return text, conditioning, audio
+            return text, conditioning, audio, reasoning
         else:
             error_msg = result.get('message', 'Unknown error')
             output_msg = f"❌ Inference failed:\n{error_msg}\nCheck console for details."
@@ -981,7 +982,7 @@ def run_inference_pipeline(script_name, config, mode="subprocess", gccollect = F
             unload_model(False, debug, target="all")
             clear_memory(True, debug)
 
-            return output_msg, None, None
+            return output_msg, None, None, ""
     except Exception as e:
         error_msg = f"Unexpected error: {e}"
         output_msg = f"❌ Inference failed:\n{error_msg}\nCheck console for details."
@@ -994,7 +995,7 @@ def run_inference_pipeline(script_name, config, mode="subprocess", gccollect = F
         unload_model(False, debug, target="all")
         clear_memory(True, debug)
 
-        return output_msg, None, None
+        return output_msg, None, None, ""
 
 def unload_model(gccollect = False, debug = False, target="keep_vram"):
     global _current_module
@@ -1231,9 +1232,9 @@ class SimpleQwen3VL_GGUF_Node:
             },
         }
 
-    RETURN_TYPES = ("STRING", "CONDITIONING", "STRING", "STRING", "AUDIO", "*")
-    RETURN_NAMES = ("text", "conditioning", "system_prompt", "user_prompt", "audio", "pipe")
-    OUTPUT_IS_LIST = (True, False, False, False, False, True)   # for batch dispatch accumulator
+    RETURN_TYPES = ("STRING", "CONDITIONING", "STRING", "STRING", "AUDIO", "*", "STRING")
+    RETURN_NAMES = ("text", "conditioning", "system_prompt", "user_prompt", "audio", "pipe", "reasoning")
+    OUTPUT_IS_LIST = (True, False, False, False, False, True, False)   # for batch dispatch accumulator
     FUNCTION = "run"
     CATEGORY = CATEGORY_NAME
 
@@ -1253,7 +1254,7 @@ class SimpleQwen3VL_GGUF_Node:
             **kwargs):
 
         if bypass:
-            return ([user_prompt], None, "", "", None, [pipe])
+            return ([user_prompt], None, "", "", None, [pipe], "")
 
         single_kwargs = dict(
             model_preset=model_preset,
@@ -1281,10 +1282,10 @@ class SimpleQwen3VL_GGUF_Node:
                     print("[SimpleQwenVL-Batch] WARNING: Queue is empty. Falling back to single execution.")
                     cls._accumulated_texts.clear()
                     cls._accumulated_pipes.clear()
-                    text, cond, sp, up, audio, pipe_in_val, _ = self._run_single(**single_kwargs)
-                    return ([text], cond, sp, up, audio, [pipe_in_val])
+                    text, cond, sp, up, audio, pipe_in_val, reasoning, _ = self._run_single(**single_kwargs)
+                    return ([text], cond, sp, up, audio, [pipe_in_val], reasoning)
 
-                text, cond, sp, up, audio, pipe_val, config = self._run_single(**single_kwargs)
+                text, cond, sp, up, audio, pipe_val, reasoning, config = self._run_single(**single_kwargs)
                 if isinstance(text, str) and not text.startswith("❌"):
                     cls._accumulated_texts.append(text)
                     cls._accumulated_pipes.append(pipe_val)
@@ -1314,12 +1315,12 @@ class SimpleQwen3VL_GGUF_Node:
                     if mode == "direct_clean_batch" and is_last:
                         unload_model(True, False, target="keep_vram")
 
-                    return (all_texts, cond, sp, up, audio, all_pipes)
+                    return (all_texts, cond, sp, up, audio, all_pipes, reasoning)
 
                 else:
                     print(f"[SimpleQwenVL-Batch] Accumulating ({acc_len}/{batch_limit}, queue={total2}).")
                     blocker = _interrupt_batch_execution(interrupt_mode)
-                    return ([blocker], blocker, blocker, blocker, blocker, [blocker])
+                    return ([blocker], blocker, blocker, blocker, blocker, [blocker], "")
 
             except InterruptProcessingException:
                 # Штатный ход batch при отсутствии ExecutionBlocker.
@@ -1333,8 +1334,8 @@ class SimpleQwen3VL_GGUF_Node:
                 raise
 
         # Обычные режимы — один прогон, text оборачиваем в список
-        text, cond, sp, up, audio, pipe_in_val, _ = self._run_single(**single_kwargs)
-        return ([text], cond, sp, up, audio, [pipe_in_val])
+        text, cond, sp, up, audio, pipe_in_val, reasoning, _ = self._run_single(**single_kwargs)
+        return ([text], cond, sp, up, audio, [pipe_in_val], reasoning)
 
     def _run_single(self,
                     model_preset,
@@ -1542,11 +1543,11 @@ class SimpleQwen3VL_GGUF_Node:
             if not script_name:
                 raise ValueError(f"Script {script_name} is not defined")
 
-            text, conditioning, audio = run_inference_pipeline(
+            text, conditioning, audio, reasoning = run_inference_pipeline(
                 script_name, final_config, mode, gccollect, debug=debug
             )
 
-            return (text, conditioning, system_prompt, user_prompt, audio, pipe, config)
+            return (text, conditioning, system_prompt, user_prompt, audio, pipe, reasoning, config)
 
         finally:
             if temp_paths:
