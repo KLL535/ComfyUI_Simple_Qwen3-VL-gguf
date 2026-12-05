@@ -4,6 +4,7 @@ import io
 import json
 import os
 import base64
+import mimetypes
 import time
 import gc
 import importlib
@@ -107,6 +108,50 @@ def _llama_native_perf(llm):
         parts.append(f"eval {perf.n_eval * 1000.0 / perf.t_eval_ms:.2f} tok/sec")
 
     return ("| " + ", ".join(parts)) if parts else ""
+
+_QWEN4_EFFORTS = ("off", "low", "high", "xhigh")
+
+def _is_qwen4(config):
+    return _norm_str(config.get("chat_handler")) == "qwen4"
+
+def _qwen4_effort(config):
+    # enable_thinking=False preserves the old behaviour: no reasoning at all.
+    if not config.get("enable_thinking", False):
+        return "off"
+    effort = str(config.get("qwen4_reasoning_effort", "high") or "high").strip().lower()
+    return effort if effort in _QWEN4_EFFORTS else "high"
+
+def _qwen4_template_args(config):
+    effort = _qwen4_effort(config)
+    return {
+        "enable_thinking": effort != "off",
+        "reasoning_effort": effort,
+        "preserve_thinking": config.get("qwen4_preserve_thinking", True),
+    }
+
+def _install_qwen4_tokenizer(llm):
+    """Keep the </think> marker visible even when it straddles streaming chunks."""
+    from llama_cpp.llama_tokenizer import LlamaTokenizer
+
+    class ChatTokenizer(LlamaTokenizer):
+        def __init__(self, model):
+            super().__init__(model)
+            (self.end_id,) = self.tokenize(b"</think>", add_bos=False, special=True)
+
+        def detokenize(self, tokens, prev_tokens=None, special=False):
+            if special or self.end_id not in tokens:
+                return super().detokenize(tokens, prev_tokens, special)
+            result = bytearray()
+            start = 0
+            for i, token in enumerate(tokens):
+                if token == self.end_id:
+                    result.extend(super().detokenize(tokens[start:i]))
+                    result.extend(b"</think>")
+                    start = i + 1
+            result.extend(super().detokenize(tokens[start:]))
+            return bytes(result)
+
+    llm.tokenizer_ = ChatTokenizer(llm)
 
 def _parse_strings_list(value):
     """
@@ -534,6 +579,14 @@ def _build_video_native(video_item, config, video_num):
         return []
 
     abs_path = os.path.abspath(file_path)
+    if _is_qwen4(config):
+        mime = mimetypes.guess_type(abs_path)[0] or "video/mp4"
+        with open(abs_path, "rb") as stream:
+            encoded = base64.b64encode(stream.read()).decode("ascii")
+        return [{
+            "type": "video_url",
+            "video_url": {"url": f"data:{mime};base64,{encoded}"},
+        }]
     return [{
         "type": video_content_key,
         video_content_key: abs_path
@@ -670,13 +723,14 @@ def _build_video_content(video_item, config, video_num):
 # =====================================================================
 # INTERRUPTIBLE STREAMING
 # =====================================================================
-def _consume_stream(llm, stream, get_chunk_text, completion_kwargs):
+def _consume_stream(llm, stream, get_chunk_text, completion_kwargs, get_chunk_reasoning=None):
     """
     Общий цикл чтения стрима: проверка прерывания раз в N токенов и прогресс-бар.
     get_chunk_text достаёт текст из chunk (формат отличается у chat и raw completion).
-    Возвращает (output, prompt_tokens, completion_tokens).
+    Возвращает (output, prompt_tokens, completion_tokens, reasoning).
     """
     collected_content = []
+    collected_reasoning = []
     prompt_tokens = 0
     completion_tokens = 0
     tick = 0
@@ -712,6 +766,11 @@ def _consume_stream(llm, stream, get_chunk_text, completion_kwargs):
         if "usage" in chunk and chunk["usage"]:
             prompt_tokens = chunk["usage"].get("prompt_tokens", 0)
 
+        if get_chunk_reasoning is not None:
+            reasoning = get_chunk_reasoning(chunk)
+            if reasoning:
+                collected_reasoning.append(reasoning)
+
         content = get_chunk_text(chunk)
         if content:
             collected_content.append(content)
@@ -744,7 +803,7 @@ def _consume_stream(llm, stream, get_chunk_text, completion_kwargs):
         sys.stderr.write(bar_line)
         sys.stderr.flush()
 
-    return "".join(collected_content), prompt_tokens, completion_tokens
+    return "".join(collected_content), prompt_tokens, completion_tokens, "".join(collected_reasoning)
 
 def _stream_usage(prompt_tokens, completion_tokens):
     return {
@@ -762,12 +821,15 @@ def _stream_chat_completion(llm, messages, completion_kwargs):
         stream=True,
         **completion_kwargs
     )
-    output, prompt_tokens, completion_tokens = _consume_stream(
-        llm, stream, lambda chunk: chunk["choices"][0].get("delta", {}).get("content"), completion_kwargs
+    output, prompt_tokens, completion_tokens, reasoning = _consume_stream(
+        llm, stream,
+        lambda chunk: chunk["choices"][0].get("delta", {}).get("content"),
+        completion_kwargs,
+        lambda chunk: chunk["choices"][0].get("delta", {}).get("reasoning_content"),
     )
 
     return {
-        "choices": [{"message": {"content": output}}],
+        "choices": [{"message": {"content": output, "reasoning_content": reasoning}}],
         "usage": _stream_usage(prompt_tokens, completion_tokens),
     }
 
@@ -780,7 +842,7 @@ def _stream_completion(llm, prompt, completion_kwargs):
         stream=True,
         **completion_kwargs
     )
-    output, prompt_tokens, completion_tokens = _consume_stream(
+    output, prompt_tokens, completion_tokens, _ = _consume_stream(
         llm, stream, lambda chunk: chunk["choices"][0].get("text"), completion_kwargs
     )
 
@@ -1206,6 +1268,10 @@ def _load_llm(config, is_vision_model):
     chat_format          = _norm_str(config.get("chat_format")) #legacy chat_format - обязательно оборачиваем в _norm_str, так как может прийти "none"
     raw_mode             = config.get("raw_mode", False)
     speculative_enabled  = config.get("speculative_enabled", False)
+    is_qwen4             = chat_handler_type == "qwen4"
+
+    if is_qwen4 and not is_vision_model:
+        raise ValueError("Qwen4 requires mmproj_path (mmproj-BF16.gguf)")
 
     model_path  = (config.get("model_path") or "").strip()
 
@@ -1255,32 +1321,44 @@ def _load_llm(config, is_vision_model):
                 new_key = key[len("extra_chat_handler_"):]
                 handler_kwargs[new_key] = value
 
-        handler_class, handler_error = _resolve_handler_class(chat_handler_type)
-        if handler_class is None:
-            raise ValueError(handler_error)
-
-        extra_handler_kwargs = _rename_template_args(
-            _handler_options(chat_handler_type, config)
-        )
-
-        if chat_handler_type == "generic":
-            # Generic получает template-переменные вложенными в extra_template_arguments.
-            if extra_handler_kwargs:
-                handler_kwargs["extra_template_arguments"] = extra_handler_kwargs
-
-            chat_handler = handler_class(
-                mmproj_path=mmproj_path,
-                chat_format=config.get("external_chat_format") or None, #Не путать названия, это внешняя jinga, если None значит чат формат будет браться из gguf
-                **handler_kwargs,
-            )
+        if is_qwen4:
+            # Llama itself builds GenericMTMDChatHandler from mmproj_path and
+            # chat_handler_kwargs. An explicit handler would be overwritten and
+            # would silently drop these media options.
+            handler_kwargs["video_fps_target"] = config.get("video_fps_target", 1.0)
+            handler_kwargs["video_timestamp_interval_ms"] = config.get("video_timestamp_interval_ms", 5000)
+            handler_kwargs["batch_max_tokens"] = config.get("mmproj_batch_max_tokens", 1024)
+            if config.get("video_no_soundtrack", True):
+                handler_kwargs["video_no_soundtrack"] = True
+            handler_kwargs["extra_template_arguments"] = _qwen4_template_args(config)
+            _debug_print(debug, "create_chat_handler (qwen4 kwargs)", t_handler, file=sys.stderr)
         else:
-            chat_handler = handler_class(
-                clip_model_path=mmproj_path,
-                **handler_kwargs,
-                **extra_handler_kwargs,
+            handler_class, handler_error = _resolve_handler_class(chat_handler_type)
+            if handler_class is None:
+                raise ValueError(handler_error)
+
+            extra_handler_kwargs = _rename_template_args(
+                _handler_options(chat_handler_type, config)
             )
 
-        _debug_print(debug, "create_chat_handler", t_handler, file=sys.stderr)
+            if chat_handler_type == "generic":
+                # Generic получает template-переменные вложенными в extra_template_arguments.
+                if extra_handler_kwargs:
+                    handler_kwargs["extra_template_arguments"] = extra_handler_kwargs
+
+                chat_handler = handler_class(
+                    mmproj_path=mmproj_path,
+                    chat_format=config.get("external_chat_format") or None, #Не путать названия, это внешняя jinga, если None значит чат формат будет браться из gguf
+                    **handler_kwargs,
+                )
+            else:
+                chat_handler = handler_class(
+                    clip_model_path=mmproj_path,
+                    **handler_kwargs,
+                    **extra_handler_kwargs,
+                )
+
+            _debug_print(debug, "create_chat_handler", t_handler, file=sys.stderr)
 
     t_llm = time.perf_counter()
 
@@ -1307,6 +1385,10 @@ def _load_llm(config, is_vision_model):
         "use_mlock":             config.get("use_mlock", False),
         "offload_kqv":           config.get("offload_kqv", True),
     }
+
+    if is_qwen4:
+        llm_kwargs["moe_cache_size"] = config.get("moe_cache_size", 0)
+        llm_kwargs["moe_cache_cpu_share"] = config.get("moe_cache_cpu_share", 0.0)
 
     # Опциональные параметры из конфига
     tensor_split = _parse_float_list(config.get("tensor_split"))
@@ -1356,8 +1438,18 @@ def _load_llm(config, is_vision_model):
                 draft_model_path = (config.get("draft_model_path") or "").strip()
                 if draft_model_path:
                     spec_kwargs["draft_model_path"] = draft_model_path
-                    spec_kwargs["draft_n_gpu_layers"] = config.get("draft_n_gpu_layers", -1)
+                    draft_n_gpu_layers = config.get("draft_n_gpu_layers", -1)
+                    if is_qwen4 and draft_n_gpu_layers == -1:
+                        draft_n_gpu_layers = "all"
+                    spec_kwargs["draft_n_gpu_layers"] = draft_n_gpu_layers
                     spec_kwargs["draft_backend_sampling"] = config.get("draft_backend_sampling", True)
+
+                    if is_qwen4:
+                        draft_n_ubatch = config.get("draft_n_ubatch", 0)
+                        if draft_n_ubatch:
+                            spec_kwargs["draft_n_ubatch"] = int(draft_n_ubatch)
+                        spec_kwargs["draft_cpu_moe"] = config.get("draft_cpu_moe", False)
+                        spec_kwargs["draft_n_cpu_moe"] = config.get("draft_n_cpu_moe", 0)
 
                 # Параметры для N-gram семейства
                 if valid_speculative_type in (
@@ -1376,15 +1468,23 @@ def _load_llm(config, is_vision_model):
                 llm_kwargs["speculative"] = SpecConfig(**spec_kwargs)
                 _debug_print(debug, f"Speculative decoding enabled (type={speculative_type})", t_speculative, file=sys.stderr)
 
-    if chat_handler is not None:
+    if is_qwen4:
+        # Llama creates GenericMTMDChatHandler from mmproj_path and applies
+        # chat_handler_kwargs itself. Passing a handler as well would replace it.
+        if is_vision_model:
+            llm_kwargs["mmproj_path"] = mmproj_path
+            llm_kwargs["chat_handler_kwargs"] = handler_kwargs
+    elif chat_handler is not None:
         # Мультимодальный режим: используем chat_handler
         llm_kwargs["chat_handler"] = chat_handler
-    else:
+    elif chat_format:
         # Текстовый режим: старый chat_format, если он задан, может кому-то пригодится.
-        if chat_format:
-            llm_kwargs["chat_format"] = chat_format
+        llm_kwargs["chat_format"] = chat_format
 
     llm = Llama(**llm_kwargs)
+
+    if is_qwen4:
+        _install_qwen4_tokenizer(llm)
 
     # Патчи шаблона чата
     if chat_handler is not None:
@@ -1438,6 +1538,7 @@ def _infer_chat(llm, config, images = [], audios = [], videos = []):
         streaming_mode = config.get("streaming_mode", False)
 
         chat_handler_type = _norm_str(config.get("chat_handler"))
+        is_qwen4 = chat_handler_type == "qwen4"
 
         system_prompt = (config.get("system_prompt") or "").strip()
         user_prompt   = (config.get("user_prompt") or "").strip()
@@ -1488,6 +1589,17 @@ def _infer_chat(llm, config, images = [], audios = [], videos = []):
         _debug_print(debug, f"create message{content_text}", t_create_message, file=sys.stderr)
 
         # --- 3. Инференс ---
+        reasoning = ""
+        if is_qwen4:
+            handler = getattr(llm, "chat_handler", None)
+            if handler is not None and hasattr(handler, "extra_template_arguments"):
+                handler.extra_template_arguments.update(_qwen4_template_args(config))
+            llm.reset()
+            if config.get("debug_native_log", False):
+                _set_native_logging(config, True)
+            if config.get("debug_reasoning", False):
+                _debug_qwen4_setup(config, llm)
+
         t_inference_start = time.perf_counter()
 
         if text_prompt is None:
@@ -1507,7 +1619,26 @@ def _infer_chat(llm, config, images = [], audios = [], videos = []):
 
         t_inference_stop = time.perf_counter()
 
-        if debug:
+        if is_qwen4:
+            message = result["choices"][0].get("message", {})
+            reasoning = message.get("reasoning_content") or ""
+            if config.get("debug_native_log", False):
+                _set_native_logging(config, False)
+
+            think_start = config.get("qwen4_reasoning_start", "<think>")
+            think_end = config.get("qwen4_reasoning_end", "</think>")
+            if think_start and think_start in output:
+                start = output.find(think_start) + len(think_start)
+                end = output.find(think_end, start) if think_end else -1
+                if end >= 0:
+                    reasoning = reasoning or output[start:end]
+                    output = output[end + len(think_end):]
+                else:
+                    reasoning = reasoning or output[start:]
+                    output = ""
+            output = output.strip()
+
+        if debug or config.get("debug_usage", False):
             completion_tokens, speed = _debug_calc_speed(result, t_inference_stop - t_inference_start)
             _debug_print(debug, "inference", t_inference_start,
                          text=f"{speed:.2f} tok/sec {completion_tokens} tokens",
@@ -1516,21 +1647,32 @@ def _infer_chat(llm, config, images = [], audios = [], videos = []):
 
         # --- 4. Пост-обработка ---
         speculative_enabled  = config.get("speculative_enabled", False)
-        if speculative_enabled and debug:
-            _debug_speculative_stats(llm)
+        if speculative_enabled:
+            if config.get("debug_spec_stats", False):
+                _debug_qwen4_spec_stats(llm)
+            elif debug:
+                _debug_speculative_stats(llm)
+
+        if config.get("debug_usage", False):
+            _debug_qwen4_usage(result, t_inference_stop - t_inference_start, llm)
 
         output = _postprocess_output(output, config)
 
         if config.get("debug_output", False):
             print(f"[DEBUG] LLM output: {output}", file=sys.stderr)
+        if is_qwen4 and config.get("debug_reasoning", False):
+            _debug_qwen4_reasoning(reasoning, config)
 
         return {
             "status": "success", 
             "output": output, 
-            "data_type": 0
+            "data_type": 0,
+            "reasoning": reasoning if config.get("qwen4_keep_reasoning", True) else "",
         }, None
 
     except Exception as e:
+        if config.get("debug_native_log", False):
+            _set_native_logging(config, False)
         return {
             "status": "error",
             "message": f"Chat inference failed: {e}",
@@ -1655,6 +1797,13 @@ def _prepare_completion_kwargs(config, llm):
         "top_k":             config.get("top_k", 0),
     }
 
+    if _is_qwen4(config):
+        completion_kwargs["reasoning_budget"] = config.get("qwen4_reasoning_budget", -1)
+        completion_kwargs["reasoning_start"] = config.get("qwen4_reasoning_start", "<think>")
+        completion_kwargs["reasoning_end"] = config.get("qwen4_reasoning_end", "</think>")
+        completion_kwargs["reasoning_start_in_prompt"] = config.get("qwen4_reasoning_start_in_prompt", True)
+        completion_kwargs["reasoning_budget_message"] = config.get("qwen4_reasoning_budget_message", "") or None
+
     custom_stop = _parse_strings_list(config.get("stop"))
     if custom_stop:
         completion_kwargs["stop"] = custom_stop
@@ -1751,6 +1900,59 @@ def _debug_speculative_stats(llm):
 
     print(f"[DEBUG] speculative stats: "
           f"Accept: {rate:.1%}, MeanLen: {mean_length:.1f}, Speed: {tok_sec:.2f} tok/sec",
+          file=sys.stderr)
+
+def _set_native_logging(config, enabled):
+    from llama_cpp import _logger
+
+    if enabled:
+        _logger.set_verbosity("DEBUG")
+        filters = [f.strip() for f in str(config.get("debug_log_filters", "") or "").split(",") if f.strip()]
+        if filters:
+            _logger.set_log_filters(filters)
+        else:
+            _logger.clear_log_filters()
+    else:
+        _logger.clear_log_filters()
+        _logger.set_verbosity("INFO")
+
+def _debug_qwen4_setup(config, llm):
+    metadata = getattr(llm, "metadata", None) or {}
+    source = "gguf" if metadata.get("tokenizer.chat_template") else "missing"
+    handler = getattr(llm, "chat_handler", None)
+    print(f"[Qwen4][template] effort={_qwen4_effort(config)} "
+          f"preserve_thinking={config.get('qwen4_preserve_thinking', True)} "
+          f"source={source} handler={type(handler).__name__}",
+          file=sys.stderr)
+
+def _debug_qwen4_usage(result, elapsed, llm):
+    usage = result.get("usage") or {}
+    prompt_tokens = usage.get("prompt_tokens", 0)
+    completion_tokens = usage.get("completion_tokens", 0)
+    cached_tokens = (usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0)
+    perf = _llama_native_perf(llm)
+    print(f"[Qwen4][usage] prompt={prompt_tokens} cached={cached_tokens} "
+          f"completion={completion_tokens} total={usage.get('total_tokens', prompt_tokens + completion_tokens)} "
+          f"elapsed={elapsed:.3f}s {perf}",
+          file=sys.stderr)
+
+def _debug_qwen4_reasoning(reasoning, config):
+    budget = config.get("qwen4_reasoning_budget", -1)
+    print(f"[Qwen4][reasoning] chars={len(reasoning)} budget={budget} "
+          f"end_marker={config.get('qwen4_reasoning_end', '</think>')!r}",
+          file=sys.stderr)
+    if reasoning:
+        preview = reasoning[:200].replace("\n", " ")
+        print(f"[Qwen4][reasoning] preview: {preview}", file=sys.stderr)
+
+def _debug_qwen4_spec_stats(llm):
+    stats = getattr(llm, "last_speculative_stats", None)
+    if not stats:
+        return
+    keys = ("drafted", "verified", "accepted", "draft_token_acceptance_rate",
+            "mean_accepted_length", "sustained_tokens_per_second",
+            "begin_seconds", "draft_seconds", "target_decode_seconds")
+    print("[Qwen4][spec] " + " ".join(f"{key}={stats[key]}" for key in keys if key in stats),
           file=sys.stderr)
 
 def _build_message_content(config, images, audios, videos, text_before="", text_after=""):

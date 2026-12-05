@@ -1,5 +1,12 @@
 # Nightly
 
+## Qwen4 (2026-12-05)
+- Require `llama-cpp-python>=0.4.10` (Qwen4 split target, external MTP and reasoning controls).
+- Add `chat_handler="qwen4"`: main GGUF with embedded PLE + mmproj, optional external MTP draft. Llama builds the generic MTMD handler from `chat_handler_kwargs`; media options stay on that handler.
+- Add the `🪷 Qwen4` widget group: `qwen4_reasoning_effort` (`off`/`low`/`high`/`xhigh`, default `high`), `qwen4_preserve_thinking`, `qwen4_reasoning_budget`, `qwen4_reasoning_start_in_prompt`, `qwen4_reasoning_start/end`, `qwen4_reasoning_budget_message`, `qwen4_keep_reasoning`.
+- Add `allow_video`, `video_no_soundtrack`, `video_ffmpeg_bin_dir`, `draft_n_ubatch`, `draft_cpu_moe`, `draft_n_cpu_moe` to the existing media/speculative groups. Native video is sent as a `data:video` URL for Qwen4.
+- Keep `</think>` visible across streaming chunks, expose reasoning as a new node output and add `debug_reasoning`, `debug_usage`, `debug_spec_stats`, `debug_native_log`, `debug_log_filters` console options.
+
 ## Preset Manager (2026-11-28)
 - Virtual folder hierarchy for prompt presets: nested and empty folders, per-folder preset counters.
 - `📂 Manage` modal with a folder tree and a preset list; name/text filter and sorting by name or text length are remembered between sessions.

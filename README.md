@@ -3,7 +3,7 @@ Simple gguf LLM JoyCaption, Qwen3-3.8, Gemma4, Muse-Glimmer and others model loa
 # Why need this version?
 This version was created to meet my requirements:
 1. The model must support gguf (gguf models run faster than transformer models).
-2. The model must support the Qwen3-VL, Qwen3.5-3.8, Gemma4 multimodal model.
+2. The model must support the Qwen3-VL, Qwen3.5-3.8, Qwen4, Gemma4 multimodal model.
 3. The node should be easily adaptable to work with any new released model.
 4. After running, the node must be completely cleared from memory, leaving no garbage behind. This is important. Next come very resource-intensive processes that require ALL the memory. (Yes, the model will have to be reloaded every time, but this is better than storing the model as dead weight while heavier tasks suffer from lack of memory and run slower).
 In the latest update added a new `keep_vram` mode, which allows you to keep the model from being unloaded from memory. Convenient for small models and batch modes.
@@ -13,6 +13,7 @@ In the latest update added a new `keep_vram` mode, which allows you to keep the 
 
 **Nightly (tests)**
 
+- Qwen4 support (`chat_handler: "qwen4"`, requires `llama-cpp-python>=0.4.10`). Use the main GGUF with the PLE table already inside, an mmproj projector, and optionally an external MTP draft. The `🪷 Qwen4` group controls reasoning effort (`off`/`low`/`high`/`xhigh`, default `high`) and budget; the output node now has a `reasoning` socket. New console debug switches: `debug_reasoning`, `debug_usage`, `debug_spec_stats`, `debug_native_log`, `debug_log_filters`.
 - Add new batch modes.
 - Add multimodal embedder.
 - Support for a new generic handler.
@@ -109,6 +110,7 @@ Check the version number of llama-cpp-python from **JamePeng** you're using:
 - Version 0.3.17 or latest supports qwen3-VL.
 - Version 0.3.30 or latest supports qwen3.5.
 - Version 0.3.35 or latest supports gemma4.
+- Version 0.4.10 or latest supports Qwen4 and its reasoning-effort template options.
 
 ### Variant 1 - Download WHL
 
