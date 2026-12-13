@@ -7,6 +7,7 @@ import base64
 import time
 import gc
 import importlib
+import inspect
 import numpy as np
 import tempfile
 import traceback
@@ -18,7 +19,7 @@ current_dir = str(Path(__file__).parent)
 if current_dir not in sys.path:
     sys.path.insert(0, current_dir)
 
-from debug_print import _debug_print
+from debug_print import _debug_print, _debug_info
 
 # Глобальный кеш для модели (чтобы сохранять между прямыми вызовами)
 _model_caches = {
@@ -31,6 +32,18 @@ _model_caches = {
 # ---------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------
+
+_GENERATION_TAG_RE = re.compile(r'\{%-?\s*(?:end)?generation\s*-?%\}')
+
+def _strip_generation_tags(template_str: str) -> str:
+    """
+    Удаляет HuggingFace-специфичные теги {% generation %} / {% endgeneration %},
+    которые не понимает стандартный Jinja2 в llama-cpp-python.
+    Тела блоков сохраняются, поэтому промпт рендерится корректно.
+    """
+    if not isinstance(template_str, str):
+        return template_str
+    return _GENERATION_TAG_RE.sub('', template_str)
 
 def _norm_str(value, none_is_empty=True):
     """
@@ -71,6 +84,110 @@ def _norm_default(value, default):
         pass
     return value
 
+# load_mode: -1=AUTO, 0=NONE, 1=MMAP, 2=MLOCK, 3=MMAP_MLOCK, 4=DIRECT_IO.
+# lazy_mode: 0=OFF, 1=AUTO, 2=ON.
+_LOAD_MODE_NAMES = {
+    "auto": -1, "none": 0, "mmap": 1, "mlock": 2,
+    "mmap_mlock": 3, "direct_io": 4,
+}
+_LAZY_MODE_NAMES = {"off": 0, "auto": 1, "on": 2}
+_supports_llama_param_cache = {}
+
+def _norm_enum_value(value, names, valid):
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        value = int(value)
+    if isinstance(value, int):
+        return value if value in valid else None
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+        return value if value in valid else None
+    text = str(value).strip().lower()
+    if not text:
+        return None
+    head = text.split("=", 1)[0].strip()
+    try:
+        number = int(head)
+        return number if number in valid else None
+    except ValueError:
+        return names.get(text.replace("-", "_").replace(" ", "_"))
+
+def _supports_llama_param(llama_cls, param: str) -> bool:
+    if llama_cls is None:
+        return True
+    key = (llama_cls, param)
+    if key not in _supports_llama_param_cache:
+        # Walk the MRO: subclasses like LlamaEmbedding forward **kwargs
+        # to Llama.__init__, so a param in a base class counts too.
+        supported = False
+        for klass in getattr(llama_cls, "__mro__", (llama_cls,)):
+            if klass is object:
+                continue
+            try:
+                params = inspect.signature(klass.__init__).parameters
+            except (TypeError, ValueError):
+                continue
+            if param in params:
+                supported = True
+                break
+        _supports_llama_param_cache[key] = supported
+    return _supports_llama_param_cache[key]
+
+def _load_mode_kwargs(config, llama_cls=None):
+    debug = config.get("debug", True)
+
+    raw_load_mode = config.get("load_mode")
+    load_mode = _norm_enum_value(raw_load_mode, _LOAD_MODE_NAMES, {-1, 0, 1, 2, 3, 4})
+    lazy_mode = _norm_enum_value(config.get("lazy_mode"), _LAZY_MODE_NAMES, {0, 1, 2})
+
+    # 1. NEW API (llama-cpp-python >= 0.4.x / JamePeng)
+    if _supports_llama_param(llama_cls, "load_mode"):
+        if load_mode is None and ("use_mmap" in config or "use_mlock" in config):
+            use_mmap = bool(config.get("use_mmap", False))
+            use_mlock = bool(config.get("use_mlock", False))
+            load_mode = (1 if use_mmap else 0) | (2 if use_mlock else 0)
+            source = f"migrated from use_mmap={use_mmap} use_mlock={use_mlock}"
+        elif load_mode is None:
+            load_mode = -1
+            source = "default AUTO (no load_mode in config)"
+        else:
+            source = "from config"
+
+        effective_lazy = lazy_mode if lazy_mode is not None else 1
+        lazy_suffix = "" if lazy_mode is not None else " (default AUTO)"
+
+        _debug_info(debug, "load_mode (new API)",
+                    text=f"load_mode={load_mode} ({source}), "
+                         f"lazy_mode={effective_lazy}{lazy_suffix}",
+                    file=sys.stderr)
+
+        return {"load_mode": load_mode, "lazy_mode": effective_lazy}
+
+    # 2. LEGACY API — конвертируем новый load_mode обратно в bool
+    if load_mode is not None:
+        use_mmap = load_mode in (-1, 1, 3)
+        use_mlock = load_mode in (2, 3)
+        _debug_info(debug, "load_mode (legacy API)",
+                    text=f"use_mmap={use_mmap} use_mlock={use_mlock} "
+                         f"(from load_mode={load_mode})",
+                    file=sys.stderr)
+        return {"use_mmap": use_mmap, "use_mlock": use_mlock}
+
+    # 3. LEGACY API — сырые use_mmap/use_mlock
+    use_mmap = bool(config.get("use_mmap", False))
+    use_mlock = bool(config.get("use_mlock", False))
+    if raw_load_mode is not None:
+        _debug_info(debug, "load_mode (legacy API, invalid load_mode ignored)",
+                    text=f"raw load_mode={raw_load_mode!r}, "
+                         f"use_mmap={use_mmap} use_mlock={use_mlock}",
+                    file=sys.stderr)
+    else:
+        _debug_info(debug, "load_mode (legacy API, from use_mmap/use_mlock)",
+                    text=f"use_mmap={use_mmap} use_mlock={use_mlock}",
+                    file=sys.stderr)
+    return {"use_mmap": use_mmap, "use_mlock": use_mlock}
+
 def _debug_calc_speed(result, exec_time):
     if exec_time == 0: 
         return 0, 0
@@ -107,6 +224,39 @@ def _llama_native_perf(llm):
         parts.append(f"eval {perf.n_eval * 1000.0 / perf.t_eval_ms:.2f} tok/sec")
 
     return ("| " + ", ".join(parts)) if parts else ""
+
+def _install_reasoning_tokenizer_patch(llm, marker="</think>"):
+    """
+    Держит reasoning-end маркер видимым, даже если он разрезан между
+    стриминговыми чанками. Патчит только detokenize; стоит копейки.
+    Если маркер не токенизируется ровно в один токен — патч не применяется.
+    """
+    from llama_cpp.llama_tokenizer import LlamaTokenizer
+
+    marker_bytes = marker.encode("utf-8")
+    try:
+        marker_ids = llm.tokenize(marker_bytes, add_bos=False, special=True)
+    except Exception:
+        return
+    if len(marker_ids) != 1:
+        return
+    marker_id = marker_ids[0]
+
+    class ChatTokenizer(LlamaTokenizer):
+        def detokenize(self, tokens, prev_tokens=None, special=False):
+            if special or marker_id not in tokens:
+                return super().detokenize(tokens, prev_tokens, special)
+            result = bytearray()
+            start = 0
+            for i, token in enumerate(tokens):
+                if token == marker_id:
+                    result.extend(super().detokenize(tokens[start:i]))
+                    result.extend(marker_bytes)
+                    start = i + 1
+            result.extend(super().detokenize(tokens[start:]))
+            return bytes(result)
+
+    llm.tokenizer_ = ChatTokenizer(llm)
 
 def _parse_strings_list(value):
     """
@@ -204,34 +354,124 @@ def build_prompt(template: str, system: str, user: str):
         # Если метки нет, весь текст идёт до картинок
         return result, ""
 
+# ---------------------------------------------------------------------
+# Reasoning / thinking template aliases
+# ---------------------------------------------------------------------
 # Штатные template-переменные, которые уже приходят отдельными виджетами.
-# Соответствие "имя виджета" -> "имя переменной Jinja-шаблона".
-# Если имя отсутствует в таблице - оно передаётся как есть.
+# Ключ — «каноническое» имя виджета (используется как ключ в config).
+# Значение — одно Jinja-имя (str, backward-compat) либо список Jinja-имён,
+# в которые нужно «размножить» значение (fan-out под разные шаблоны моделей).
 _TEMPLATE_ARG_ALIASES = {
-    # --- Identity 
-    "enable_thinking":              "enable_thinking",
-    "force_reasoning":              "force_reasoning",
-    "add_vision_id":                "add_vision_id",
+    # --- Boolean reasoning toggle ---
+    #   Qwen3/4, GLM, MiniCPM, Gemma, MiniMax-M3 → enable_thinking
+    #   Kimi K2.x                                 → thinking
+    #   разное                                    → enable_reasoning / thinking_enabled
+    "enable_thinking": [
+        "enable_thinking",
+        "thinking",
+        "enable_reasoning",
+        "thinking_enabled",
+    ],
 
-    # --- Переименования 
-    "granite_controls":             "controls",
+    # --- String reasoning-effort level ---
+    #   Qwen3/4, gpt-oss, Hy3            → reasoning_effort
+    #   Muse Glimmer                     → reasoning_strength
+    #   MiniMax-M3                       → thinking_mode (adaptive/enabled/disabled)
+    #   некоторые варианты               → thinking_level / reasoning_level
+    "reasoning_effort": [
+        "reasoning_effort",
+        "reasoning_strength",
+        "thinking_mode",
+        "thinking_level",
+        "reasoning_level",
+    ],
+
+    # --- Preserve reasoning across turns ---
+    "preserve_thinking": [
+        "preserve_thinking",
+        "preserve_reasoning",
+    ],
+
+    # --- Идентично ---
+    "force_reasoning": ["force_reasoning"],
+    "add_vision_id":   ["add_vision_id"],
+
+    # --- Переименование ---
+    "granite_controls": ["controls"],
 }
 
-# Значения по умолчанию для штатных template-переменных.
+# None = ключ не отправляется, шаблон применяет свой дефолт.
 _TEMPLATE_ARG_DEFAULTS = {
-    "enable_thinking":  False,
-    "force_reasoning":  False,
-    "add_vision_id":    None,
-    "granite_controls": None,    
+    #"enable_thinking":   False,   # обрабатывается отдельно в _thinking_args
+    #"reasoning_effort":  None,    # обрабатывается отдельно в _thinking_args
+    "preserve_thinking": False,
+    "force_reasoning":   False,
+    "add_vision_id":     None,
+    "granite_controls":  None,
 }
 
-def _rename_template_args(args):
-    """
-    Переименовывает ключи template-аргументов в имена Jinja-переменных.
+# Ключи, у которых есть нетривиальная логика, считаются в _thinking_args()
+_THINKING_KEYS = frozenset(("enable_thinking", "reasoning_effort"))
 
-    Известные ключи переименовываются согласно _TEMPLATE_ARG_ALIASES.
+_OFF_EFFORTS = frozenset(("off", "none", "false", "disabled"))
+
+def _thinking_args(config):
     """
-    return {_TEMPLATE_ARG_ALIASES.get(key, key): value for key, value in args.items()}
+    Вычисляет enable_thinking / reasoning_effort для Jinja-шаблона.
+
+    Правила:
+    - enable_thinking (главный переключатель) отправляется всегда.
+    - reasoning_effort отправляется, если у него есть значение, НЕЗАВИСИМО
+      от enable_thinking. Это нужно моделям, которые не читают enable_thinking
+      и ориентируются только на effort.
+    - Если reasoning_effort (или reasoning_effort_custom) равен
+      off/none/false/disabled, это принудительно ставит enable_thinking=False.
+    """
+    args = {}
+
+    enable = bool(config.get("enable_thinking", False))
+
+    custom = (config.get("reasoning_effort_custom") or "").strip()
+    effort = custom or config.get("reasoning_effort")
+
+    if isinstance(effort, str) and effort.strip().lower() in _OFF_EFFORTS:
+        enable = False
+
+    args["enable_thinking"] = enable
+    if effort is not None:
+        args["reasoning_effort"] = effort
+
+    return args
+
+def _rename_template_args(args, fanout=True):
+    """
+    Раскрывает widget-ключи в Jinja-имена.
+
+    fanout=True  — «размножить» значение во все имена из списка.
+                   Нужно только для generic-хендлера шаблон которого неизвестен.
+
+    fanout=False — взять только первый (канонический) алиас. Это путь для конкретных `*ChatHandler`: 
+                   Первый элемент каждого списка в _TEMPLATE_ARG_ALIASES — каноническое Jinja-имя.
+
+    Значение в _TEMPLATE_ARG_ALIASES может быть:
+      - строкой  → одно имя (backward compat),
+      - списком  → fan-out (или primary при fanout=False),
+      - отсутствовать → ключ проходит без изменений (flat hooks).
+    """
+    result = {}
+    for key, value in args.items():
+        targets = _TEMPLATE_ARG_ALIASES.get(key)
+        if targets is None:
+            result[key] = value
+        elif isinstance(targets, str):
+            result[targets] = value
+        elif fanout:
+            for target in targets:
+                result[target] = value
+        else:
+            if targets:
+                result[targets[0]] = value
+    return result
 
 def _generic_template_arguments(config):
     """
@@ -239,15 +479,20 @@ def _generic_template_arguments(config):
     """
     args = {}
 
-    # 1. Штатные виджеты.
+    # 1. Вычисляемые thinking-аргументы.
+    args.update(_thinking_args(config))
+
+    # 2. Остальные штатные виджеты.
     for key in _TEMPLATE_ARG_ALIASES:
+        if key in _THINKING_KEYS:
+            continue
         value = config.get(key)
         if value is None:
             value = _TEMPLATE_ARG_DEFAULTS.get(key)
         if value is not None:
             args[key] = value
 
-    # 2. Плоский хук template_arguments_<name>. Перекрывает штатные.
+    # 3. Плоский хук template_arguments_<name>. Перекрывает штатные.
     prefix = "template_arguments_"
     for key, value in config.items():
         if key.startswith(prefix) and len(key) > len(prefix):
@@ -256,8 +501,8 @@ def _generic_template_arguments(config):
     return args
 
 # chat_handler из конфига узла -> (класс llama-cpp, требование к версии).
-# Используется и при загрузке mmproj, и для текстового режима, где нужен
-# только chat-шаблон класса.
+# Используется и при загрузке mmproj, и для текстового режима, где нужен только chat-шаблон класса. 
+# Это устаревшие хандлеры и обновляться не будут, теперь все работает через универсальный generic.
 _HANDLER_CLASSES = {
     "gemma4":            ("Gemma4ChatHandler", "Gemma4 requires version v0.3.35 or higher."),
     "qwen35":            ("Qwen35ChatHandler", "Qwen3.5 requires version v0.3.30 or higher."),
@@ -318,6 +563,7 @@ def _handler_options(chat_handler_type, config):
     if chat_handler_type == "qwen35":
         return {
             "enable_thinking": config.get("enable_thinking", False),
+            "preserve_thinking": config.get("preserve_thinking", False),
             "add_vision_id": config.get("add_vision_id"),
         }
 
@@ -375,8 +621,14 @@ def _build_text_prompt(llm, chat_handler_type, messages, config, debug):
             except Exception:
                 template = None
 
+        if config.get("strip_generation_tags", False):
+            template = _strip_generation_tags(template)
+
         template_arguments.update(
-            _rename_template_args(_handler_options(chat_handler_type, config))
+            _rename_template_args(
+                _handler_options(chat_handler_type, config),
+                fanout=(chat_handler_type == "generic"),
+            )
         )
 
     else:
@@ -391,7 +643,10 @@ def _build_text_prompt(llm, chat_handler_type, messages, config, debug):
         }
 
         template_arguments.update(
-            _rename_template_args(_handler_options(chat_handler_type, config))
+            _rename_template_args(
+                _handler_options(chat_handler_type, config),
+                fanout=(chat_handler_type == "generic"),
+            )
         )
 
     if not isinstance(template, str):
@@ -661,7 +916,7 @@ def _build_video_content(video_item, config, video_num):
         print("[ERROR] Unsupported video_item type (expected dict)", file=sys.stderr)
         return []
 
-    video_mode = config.get("video_mode", "images")
+    video_mode = config.get("video_mode", "native")
     if video_mode == "native":
         return _build_video_native(video_item, config, video_num)
     else:
@@ -670,13 +925,14 @@ def _build_video_content(video_item, config, video_num):
 # =====================================================================
 # INTERRUPTIBLE STREAMING
 # =====================================================================
-def _consume_stream(llm, stream, get_chunk_text, completion_kwargs):
+def _consume_stream(llm, stream, get_chunk_text, completion_kwargs, get_chunk_reasoning=None):
     """
     Общий цикл чтения стрима: проверка прерывания раз в N токенов и прогресс-бар.
     get_chunk_text достаёт текст из chunk (формат отличается у chat и raw completion).
-    Возвращает (output, prompt_tokens, completion_tokens).
+    Возвращает (output, prompt_tokens, completion_tokens, reasoning).
     """
     collected_content = []
+    collected_reasoning = []
     prompt_tokens = 0
     completion_tokens = 0
     tick = 0
@@ -712,6 +968,12 @@ def _consume_stream(llm, stream, get_chunk_text, completion_kwargs):
         if "usage" in chunk and chunk["usage"]:
             prompt_tokens = chunk["usage"].get("prompt_tokens", 0)
 
+        if get_chunk_reasoning is not None:
+            reasoning = get_chunk_reasoning(chunk)
+            if reasoning:
+                collected_reasoning.append(reasoning)
+                completion_tokens += 1
+
         content = get_chunk_text(chunk)
         if content:
             collected_content.append(content)
@@ -744,7 +1006,7 @@ def _consume_stream(llm, stream, get_chunk_text, completion_kwargs):
         sys.stderr.write(bar_line)
         sys.stderr.flush()
 
-    return "".join(collected_content), prompt_tokens, completion_tokens
+    return "".join(collected_content), prompt_tokens, completion_tokens, "".join(collected_reasoning)
 
 def _stream_usage(prompt_tokens, completion_tokens):
     return {
@@ -762,12 +1024,22 @@ def _stream_chat_completion(llm, messages, completion_kwargs):
         stream=True,
         **completion_kwargs
     )
-    output, prompt_tokens, completion_tokens = _consume_stream(
-        llm, stream, lambda chunk: chunk["choices"][0].get("delta", {}).get("content"), completion_kwargs
+
+    def _get_delta(chunk):
+        choices = chunk.get("choices") or []
+        if not choices:
+            return {}
+        return choices[0].get("delta") or {}
+
+    output, prompt_tokens, completion_tokens, reasoning = _consume_stream(
+        llm, stream,
+        lambda chunk: _get_delta(chunk).get("content"),
+        completion_kwargs,
+        lambda chunk: _get_delta(chunk).get("reasoning_content"),
     )
 
     return {
-        "choices": [{"message": {"content": output}}],
+        "choices": [{"message": {"content": output, "reasoning_content": reasoning}}],
         "usage": _stream_usage(prompt_tokens, completion_tokens),
     }
 
@@ -775,13 +1047,20 @@ def _stream_completion(llm, prompt, completion_kwargs):
     """
     Streaming-обертка для raw completion с проверкой прерывания.
     """
+
+    def _get_text(chunk):
+        choices = chunk.get("choices") or []
+        if not choices:
+            return None
+        return choices[0].get("text")
+
     stream = llm.create_completion(
         prompt=prompt,
         stream=True,
         **completion_kwargs
     )
-    output, prompt_tokens, completion_tokens = _consume_stream(
-        llm, stream, lambda chunk: chunk["choices"][0].get("text"), completion_kwargs
+    output, prompt_tokens, completion_tokens, _ = _consume_stream(
+        llm, stream, lambda chunk: _get_text(chunk), completion_kwargs
     )
 
     return {
@@ -819,7 +1098,7 @@ def _load_tts_llm(config):
         # параметры для TTS (v0.4.0)
         "embeddings":   True,
         "pooling_type": config.get("pooling_type", LLAMA_POOLING_TYPE_NONE),
-        "use_mmap":     config.get("use_mmap", False),
+        **_load_mode_kwargs(config, Llama),
         "verbose":      verbose,
         "n_gpu_layers": config.get("n_gpu_layers", config.get("gpu_layers", -1)),
     }
@@ -940,6 +1219,7 @@ def _load_text_embedder(config):
         "pooling_type": config.get("pooling_type", LLAMA_POOLING_TYPE_NONE),
         "n_seq_max":    config.get("n_seq_max", 1), #TODO сделать батчевый режим
         "kv_unified": True,
+        **_load_mode_kwargs(config, LlamaEmbedding),
     }
 
     # Пробрасываем кастомные параметры extra_llama_*
@@ -1092,6 +1372,7 @@ def _load_multimodal_embedder(config):
         "logits_all":    False,
         "n_seq_max":     config.get("n_seq_max", 1), #TODO сделать батчевый режим
         "kv_unified":    True,
+        **_load_mode_kwargs(config, Llama),
     }
 
     # Пробрасываем кастомные параметры extra_llama_*
@@ -1240,6 +1521,7 @@ def _load_llm(config, is_vision_model):
             handler_kwargs["video_fps_target"] = config.get("video_fps_target", 1.0)
             handler_kwargs["video_timestamp_interval_ms"] = config.get("video_timestamp_interval_ms", 5000)
             handler_kwargs["batch_max_tokens"] = config.get("mmproj_batch_max_tokens", 1024)
+            handler_kwargs["video_no_soundtrack"] = config.get("video_no_soundtrack",True)
 
         image_min_tokens = config.get("image_min_tokens", 0)
         image_max_tokens = config.get("image_max_tokens", 0)
@@ -1260,7 +1542,8 @@ def _load_llm(config, is_vision_model):
             raise ValueError(handler_error)
 
         extra_handler_kwargs = _rename_template_args(
-            _handler_options(chat_handler_type, config)
+            _handler_options(chat_handler_type, config),
+            fanout=(chat_handler_type == "generic")
         )
 
         if chat_handler_type == "generic":
@@ -1303,12 +1586,18 @@ def _load_llm(config, is_vision_model):
         "logits_all":            config.get("logits_all", False),
         "n_cpu_moe":             config.get("n_cpu_moe", 0),
         "cpu_moe":               config.get("cpu_moe", False),
-        "use_mmap":              config.get("use_mmap", False),
-        "use_mlock":             config.get("use_mlock", False),
+        **_load_mode_kwargs(config, Llama),
         "offload_kqv":           config.get("offload_kqv", True),
     }
 
     # Опциональные параметры из конфига
+    # MOE оптимизации
+    if (moe_cache_size := _norm_default(config.get("moe_cache_size"), 0)) is not None:
+        llm_kwargs["moe_cache_size"] = moe_cache_size * 1024 * 1024   
+
+    if (moe_cache_cpu_share := _norm_default(config.get("moe_cache_cpu_share"), 0.0)) is not None:
+        llm_kwargs["moe_cache_cpu_share"] = moe_cache_cpu_share
+
     tensor_split = _parse_float_list(config.get("tensor_split"))
     if tensor_split:
         llm_kwargs["tensor_split"] = tensor_split
@@ -1356,8 +1645,11 @@ def _load_llm(config, is_vision_model):
                 draft_model_path = (config.get("draft_model_path") or "").strip()
                 if draft_model_path:
                     spec_kwargs["draft_model_path"] = draft_model_path
-                    spec_kwargs["draft_n_gpu_layers"] = config.get("draft_n_gpu_layers", -1)
                     spec_kwargs["draft_backend_sampling"] = config.get("draft_backend_sampling", True)
+                    spec_kwargs["draft_n_gpu_layers"] = config.get("draft_n_gpu_layers", -1)
+                    spec_kwargs["draft_n_ubatch"] = config.get("draft_n_ubatch", 0)
+                    spec_kwargs["draft_cpu_moe"] = config.get("draft_cpu_moe", False)
+                    spec_kwargs["draft_n_cpu_moe"] = config.get("draft_n_cpu_moe", 0)
 
                 # Параметры для N-gram семейства
                 if valid_speculative_type in (
@@ -1379,12 +1671,15 @@ def _load_llm(config, is_vision_model):
     if chat_handler is not None:
         # Мультимодальный режим: используем chat_handler
         llm_kwargs["chat_handler"] = chat_handler
-    else:
+    elif chat_format:
         # Текстовый режим: старый chat_format, если он задан, может кому-то пригодится.
-        if chat_format:
-            llm_kwargs["chat_format"] = chat_format
+        llm_kwargs["chat_format"] = chat_format
 
     llm = Llama(**llm_kwargs)
+
+    if config.get("reasoning_tokenizer_patch", True):
+        marker = config.get("reasoning_end", "</think>")
+        _install_reasoning_tokenizer_patch(llm, marker)
 
     # Патчи шаблона чата
     if chat_handler is not None:
@@ -1410,10 +1705,10 @@ def _load_llm(config, is_vision_model):
             chat_handler.chat_format = simple_format
             chat_handler.chat_template = simple_template
 
-        # Патч-устранение ошибки generic в дальнейшем удалить
+        # Патч-устранение ошибки generic (в дальнейшем удалить)
         elif (chat_handler_type == "generic"
               and not config.get("external_chat_format")
-              and config.get("generic_patch", True)):
+              and config.get("generic_patch", False)):
             gguf_template_str = None
             try:
                 gguf_template_str = llm.metadata.get("tokenizer.chat_template") # Шаблон из gguf
@@ -1422,6 +1717,9 @@ def _load_llm(config, is_vision_model):
 
             if isinstance(gguf_template_str, str) and gguf_template_str:
                 from jinja2 import Template
+
+                if config.get("strip_generation_tags", False):
+                    gguf_template_str = _strip_generation_tags(gguf_template_str)
 
                 chat_handler.chat_format = gguf_template_str
                 chat_handler.chat_template = Template(gguf_template_str)
@@ -1435,7 +1733,7 @@ def _infer_chat(llm, config, images = [], audios = [], videos = []):
     """
     try:
         debug = config.get("debug", True)
-        streaming_mode = config.get("streaming_mode", False)
+        streaming_mode = config.get("streaming_mode", True)
 
         chat_handler_type = _norm_str(config.get("chat_handler"))
 
@@ -1488,14 +1786,18 @@ def _infer_chat(llm, config, images = [], audios = [], videos = []):
         _debug_print(debug, f"create message{content_text}", t_create_message, file=sys.stderr)
 
         # --- 3. Инференс ---
+
         t_inference_start = time.perf_counter()
 
+        reasoning = ""
         if text_prompt is None:
             if streaming_mode:
                 result = _stream_chat_completion(llm, messages, completion_kwargs)
             else:
                 result = llm.create_chat_completion(messages=messages, **completion_kwargs)
-            output = result["choices"][0]["message"]["content"]
+            msg = result["choices"][0]["message"]
+            output = msg["content"]
+            reasoning = msg.get("reasoning_content") or ""
         else:
             if text_prompt_stop:
                 completion_kwargs["stop"] = completion_kwargs.get("stop", []) + list(text_prompt_stop)
@@ -1505,29 +1807,35 @@ def _infer_chat(llm, config, images = [], audios = [], videos = []):
                 result = llm.create_completion(prompt=text_prompt, **completion_kwargs)
             output = result["choices"][0]["text"]
 
-        t_inference_stop = time.perf_counter()
+        t_inference_end = time.perf_counter()
 
         if debug:
-            completion_tokens, speed = _debug_calc_speed(result, t_inference_stop - t_inference_start)
+            completion_tokens, speed = _debug_calc_speed(result, t_inference_end - t_inference_start)
             _debug_print(debug, "inference", t_inference_start,
-                         text=f"{speed:.2f} tok/sec {completion_tokens} tokens",
-                         message=_llama_native_perf(llm),
-                         file=sys.stderr)
+                 text=f"{speed:.2f} tok/sec {completion_tokens} tokens",
+                 message=_llama_native_perf(llm),
+                 file=sys.stderr)
 
         # --- 4. Пост-обработка ---
         speculative_enabled  = config.get("speculative_enabled", False)
-        if speculative_enabled and debug:
-            _debug_speculative_stats(llm)
+        if speculative_enabled:
+            if debug:
+                _debug_speculative_stats(llm)
 
-        output = _postprocess_output(output, config)
+        output, extracted_reasoning = _postprocess_output(output, config)
+        reasoning = reasoning or extracted_reasoning
 
         if config.get("debug_output", False):
             print(f"[DEBUG] LLM output: {output}", file=sys.stderr)
 
+        if config.get("debug_reasoning", False):
+            _debug_reasoning(reasoning, config) 
+
         return {
             "status": "success", 
             "output": output, 
-            "data_type": 0
+            "data_type": 0,
+            "reasoning": reasoning,
         }, None
 
     except Exception as e:
@@ -1545,7 +1853,7 @@ def _infer_raw(llm, config, images = [], audios = [], videos = []):
     """
     try:
         debug = config.get("debug", True)
-        streaming_mode = config.get("streaming_mode", False)
+        streaming_mode = config.get("streaming_mode", True)
 
         system_prompt = (config.get("system_prompt") or "").strip()
         user_prompt   = (config.get("user_prompt") or "").strip()
@@ -1564,6 +1872,7 @@ def _infer_raw(llm, config, images = [], audios = [], videos = []):
         # --- 3. Инференс ---
         chat_handler = getattr(llm, "chat_handler", None)
 
+        reasoning = ""
         if chat_handler is not None:
             # Мультимодальный raw: chat_completion с контентом
             t_create_raw_prompt = time.perf_counter()
@@ -1582,6 +1891,9 @@ def _infer_raw(llm, config, images = [], audios = [], videos = []):
                 result = _stream_chat_completion(llm, messages, completion_kwargs)
             else:
                 result = llm.create_chat_completion(messages=messages, **completion_kwargs)
+            msg = result["choices"][0]["message"]
+            output = msg["content"]
+            reasoning = msg.get("reasoning_content") or ""
             t_inference_end = time.perf_counter()
 
             if debug:
@@ -1590,8 +1902,6 @@ def _infer_raw(llm, config, images = [], audios = [], videos = []):
                              text=f"{speed:.2f} tok/sec {completion_tokens} tokens",
                              message=_llama_native_perf(llm),
                              file=sys.stderr)
-
-            output = result["choices"][0]["message"]["content"]
 
         else:
             # Текстовый raw: completion по строке prompt
@@ -1617,7 +1927,8 @@ def _infer_raw(llm, config, images = [], audios = [], videos = []):
         if speculative_enabled and debug:
             _debug_speculative_stats(llm)
 
-        output = _postprocess_output(output, config)
+        output, extracted_reasoning = _postprocess_output(output, config)
+        reasoning = reasoning or extracted_reasoning
 
         if config.get("debug_output", False):
             print(f"[DEBUG] LLM output: {output}", file=sys.stderr)
@@ -1625,7 +1936,8 @@ def _infer_raw(llm, config, images = [], audios = [], videos = []):
         return {
             "status": "success", 
             "output": output, 
-            "data_type": 0
+            "data_type": 0,
+            "reasoning": reasoning,
         }, None
 
     except Exception as e:
@@ -1654,6 +1966,17 @@ def _prepare_completion_kwargs(config, llm):
         "min_p":             config.get("min_p", 0.05),
         "top_k":             config.get("top_k", 0),
     }
+
+    reasoning_budget = config.get("reasoning_budget", -1)
+    if reasoning_budget != -1:
+        completion_kwargs.update({
+            "reasoning_budget": reasoning_budget,
+            "reasoning_start": config.get("reasoning_start", "<think>"),
+            "reasoning_end": config.get("reasoning_end", "</think>"),
+            "reasoning_start_in_prompt": config.get("reasoning_start_in_prompt", False),
+            "reasoning_budget_message": config.get("reasoning_budget_message") or None,
+            "reasoning_start_max_tokens": config.get("reasoning_start_max_tokens", 32),
+        })
 
     custom_stop = _parse_strings_list(config.get("stop"))
     if custom_stop:
@@ -1708,31 +2031,65 @@ def _postprocess_output(output, config):
     """
     Убирает think/channel-блоки, срезает пользовательский разделитель,
     схлопывает пустые строки. Уважает raw_output.
+    Возвращает (cleaned_output, extracted_reasoning).
     """
     if config.get("raw_output", False):
-        return output
+        return output, ""
+
+    reasoning_parts = []
 
     if config.get("remove_thinking", False):
-        # 1. Отрезаем пользовательский разделитель
+
+        # 1. Настраиваемые блоки (Think-блоки по дефолту)
+        start = config.get("reasoning_start", "<think>")
+        end = config.get("reasoning_end", "</think>")
+        output, think_parts = _extract_tagged_reasoning(output, start, end)
+        reasoning_parts.extend(think_parts)
+
+        # 2. Channel-блоки
+        output, channel_parts = _extract_tagged_reasoning(output, '<|channel>', '<channel|>')
+        reasoning_parts.extend(channel_parts)
+
+        # 3. Настраиваемый разделитель
         cut_prefix = config.get("answer_delimiter")
         if cut_prefix and cut_prefix in output:
-            output = output.split(cut_prefix)[-1]
+            head, _, output = output.rpartition(cut_prefix)
+            if head.strip():
+                reasoning_parts.append(head.strip())
 
-        # 2. Удаляем think-блоки
-        output = re.sub(r'<think>.*?</think>', '', output, flags=re.DOTALL)
-        if '</think>' in output:
-            output = output.split('</think>')[-1]
-
-        # 3. Удаляем channel-блоки
-        output = re.sub(r'<\|channel>.*?<channel\|>', '', output, flags=re.DOTALL)
-        if '<channel|>' in output:
-            output = output.split('<channel|>')[-1]
-
-        # 4. Схлопываем множественные пустые строки в одну
+        # 4. Пустые строки
         output = re.sub(r'\n\s*\n+', '\n\n', output)
 
-    # 5. Удаляем пустые строки в начале и конце
-    return output.strip()
+    output = output.strip()
+    reasoning = "\n\n".join(p.strip() for p in reasoning_parts if p and p.strip())
+    return output, reasoning
+
+def _extract_tagged_reasoning(text, open_tag, close_tag):
+    """
+    Извлекает reasoning из текста с парными тегами (включая частичные).
+    Возвращает (clean_text, reasoning_parts).
+    """
+    reasoning_parts = []
+
+    # 1. Полные блоки <tag>...</tag>
+    if open_tag and close_tag:
+        pattern = re.escape(open_tag) + r'(.*?)' + re.escape(close_tag)
+        reasoning_parts.extend(re.findall(pattern, text, flags=re.DOTALL))
+        text = re.sub(pattern, '', text, flags=re.DOTALL)
+
+    # 2. Незакрытый открывающий тег (стрим оборвался посреди reasoning)
+    if open_tag and open_tag in text:
+        before, _, after = text.partition(open_tag)
+        reasoning_parts.append(after)
+        text = before
+
+    # 3. Осиротевший закрывающий тег (reasoning без открывающего)
+    if close_tag and close_tag in text:
+        before, _, after = text.partition(close_tag)
+        reasoning_parts.append(before)
+        text = after
+
+    return text, reasoning_parts
 
 def _debug_speculative_stats(llm):
     """
@@ -1752,6 +2109,29 @@ def _debug_speculative_stats(llm):
     print(f"[DEBUG] speculative stats: "
           f"Accept: {rate:.1%}, MeanLen: {mean_length:.1f}, Speed: {tok_sec:.2f} tok/sec",
           file=sys.stderr)
+
+def _set_native_logging(config, enabled):
+    from llama_cpp import _logger
+
+    if enabled:
+        _logger.set_verbosity("DEBUG")
+        filters = _parse_strings_list(config.get("debug_log_filters"))
+        if filters:
+            _logger.set_log_filters(filters)
+        else:
+            _logger.clear_log_filters()
+    else:
+        _logger.clear_log_filters()
+        _logger.set_verbosity("INFO")
+
+def _debug_reasoning(reasoning, config):
+    budget = config.get("reasoning_budget", -1)
+    end_marker = config.get("reasoning_end", "</think>")
+    print(f"[reasoning] chars={len(reasoning)} budget={budget} "
+          f"end_marker={end_marker!r}", file=sys.stderr)
+    if reasoning:
+        preview = reasoning[:200].replace("\n", " ")
+        print(f"[reasoning] preview: {preview}", file=sys.stderr)
 
 def _build_message_content(config, images, audios, videos, text_before="", text_after=""):
     """
@@ -1806,13 +2186,18 @@ def _build_message_content(config, images, audios, videos, text_before="", text_
 
 def _inference(config):
     """Внутренняя функция, выполняющая инференс с кешированием модели."""
+    config = dict(config)   # копия, чтобы не мутировать вход
+    debug_native_log = config.get("debug_native_log", False)
     try:
-        config = dict(config)   # копия, чтобы не мутировать вход
-
+        if debug_native_log:
+            _set_native_logging(config, True)
         debug = config.get("debug", True)
-
         gccollect = config.get("force_gc_unload", False)
         raw_mode = config.get("raw_mode", False)
+
+        chat_handler_type = _norm_str(config.get("chat_handler"))
+        if chat_handler_type == "qwen4": # Далее не будет больше собственных классов хандлера для моделей, их всех заменяет единый generic класс, который читает шаблон из gguf
+            config["chat_handler"] = "generic" 
 
         is_embedding = config.get("extract_embedding", False)
         is_multimodal_embedding = config.get("extract_multimodal_embedding", False)
@@ -1859,7 +2244,7 @@ def _inference(config):
         is_vision_model = False
         mmproj_path = (config.get("mmproj_path") or "").strip()
         if mmproj_path:
-            if num_content > 0 or config.get("force_mmproj", True):
+            if num_content > 0 or config.get("force_mmproj", False):
                 is_vision_model = True
 
         if need_new_model:
@@ -1921,6 +2306,12 @@ def _inference(config):
             "message": str(e),
             "traceback": traceback.format_exc()
         }, None
+    finally:
+        if debug_native_log:
+            try:
+                _set_native_logging(config, False)
+            except Exception:
+                pass  # не маскируем оригинальное исключение
 
 # Режим прямого вызова
 

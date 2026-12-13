@@ -32,7 +32,8 @@ export function showConfirmDialog(title, message, onConfirm) {
     msgEl.style.cssText =
         'color:var(--input-text,#e0e0e0);' +
         'font-size:13px;line-height:1.45;' +
-        'word-break:break-word;';
+        'word-break:break-word;' +
+        'white-space:pre-wrap;';
 
     const buttonRow = document.createElement('div');
     buttonRow.style.cssText =
@@ -84,9 +85,7 @@ export function showConfirmDialog(title, message, onConfirm) {
     overlay.appendChild(dialog);
     document.body.appendChild(overlay);
 
-    // фокус на Cancel — безопаснее по умолчанию для деструктивного действия
-    const cancelBtn = buttonRow.querySelector('button');
-    if (cancelBtn) cancelBtn.focus();
+    cancelBtn.focus();
 
     overlay.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') { e.preventDefault(); submit(); }

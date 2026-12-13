@@ -25,8 +25,10 @@ _ADVANCED_DEFAULTS = {
     "n_keep": 256,
     "logits_all": False,
     "offload_kqv": True,
-    "use_mmap": False,
-    "use_mlock": False,
+    "load_mode": "-1=AUTO",
+    "lazy_mode": "1=AUTO",
+    "use_mmap": False,      # Старая версия для совместимости diff_config
+    "use_mlock": False,     # Старая версия для совместимости diff_config
     "pool_size": 4194304,
     "swa_full": False,
     "type_k": 1,          # "1=F16" -> 1
@@ -42,6 +44,15 @@ _ADVANCED_DEFAULTS = {
     "frequency_penalty": 0.0,
     "words_to_ban": "",
     "enable_thinking": False,
+    "reasoning_effort": "high",
+    "reasoning_effort_custom": "",
+    "preserve_thinking": False,
+    "reasoning_budget": -1,
+    "reasoning_start_in_prompt": False,
+    "reasoning_start": "<think>",
+    "reasoning_end": "</think>",
+    "reasoning_budget_message": "",
+    "reasoning_start_max_tokens": 32,
     "remove_thinking": False,
     "answer_delimiter": "",
     "force_reasoning": False,
@@ -49,6 +60,8 @@ _ADVANCED_DEFAULTS = {
     "n_gpu_layers": -1,
     "n_cpu_moe": 0,
     "cpu_moe": False,
+    "moe_cache_size": 0,
+    "moe_cache_cpu_share": 0.0,
     "n_threads": 8,
     "flash_attn_type": -1,   # "-1=AUTO" -> -1
     "split_mode": 0,         # "0=NONE" -> 0
@@ -58,7 +71,6 @@ _ADVANCED_DEFAULTS = {
     # chat format
     "chat_handler": "none",
     "chat_format": "none",
-    "chat_format_from_gguf": False,
     "system_prompt_default": "",
     "system_preset_to_user_prompt": False,
     "user_prompt_after_content": True,
@@ -68,7 +80,7 @@ _ADVANCED_DEFAULTS = {
     "prompt_template": "",
     "stop": "",
     # multimodal / media
-    "force_mmproj": True,
+    "force_mmproj": False,
     "image_min_tokens": 0,
     "image_max_tokens": 0,
     "max_images": 10,
@@ -77,10 +89,15 @@ _ADVANCED_DEFAULTS = {
     "audio_sample_rate": 0,
     "image_quality": 95,
     "frame_quality": 75,
-    "video_mode": "images",
+    "video_mode": "native",
     "video_fps_target": 1.0,
     "video_timestamp_interval_ms": 5000,
+    "video_ffmpeg_bin_dir": "",
+    "video_no_soundtrack": True,
     "mmproj_batch_max_tokens": 1024,
+    "image_content_key": "image_url",
+    "audio_content_key": "input_audio",
+    "video_content_key": "video",
 
     # speculative decoding
     "speculative_enabled": False,
@@ -91,6 +108,9 @@ _ADVANCED_DEFAULTS = {
     "draft_n_max": 2,
     "draft_p_min": 0.0,
     "draft_n_gpu_layers": -1,
+    "draft_n_ubatch": 0,
+    "draft_cpu_moe": False,
+    "draft_n_cpu_moe": 0,
     "draft_backend_sampling": True,
     "ngram_min_hits": 1,
     "ngram_max_entries_per_key": 4,
@@ -116,11 +136,17 @@ _ADVANCED_DEFAULTS = {
     "verbose": False,
     "debug": True,
     "debug_output": False,
+    "debug_reasoning": False,
+    "debug_native_log": False,
+    "debug_log_filters": "",
     "raw_output": False,
-    "streaming_mode": False,
+    "streaming_mode": True,
     "clearing_cache": True,
     "force_gc_start": False,
     "force_gc_unload": False,
+    "batch_limit": 10,
+    "interrupt_mode": "interrupt",
+    "script": "qwen3vl_run.py",
 }
 
 GGML_TYPES = {
@@ -165,7 +191,7 @@ CHAT_HANDLERS = [
     "none",
     "generic",
     "gemma4", "gemma3",
-    "qwen35", "qwen3", "qwen25", "qwen3asr",
+    "qwen4", "qwen35", "qwen3", "qwen25", "qwen3asr",
     "llava16", "llava15",
     "moondream",
     "minicpmv26", "minicpmv45", "minicpmv46",
@@ -223,6 +249,24 @@ FLASH_ATTN_TYPES = {
     "-1=AUTO": -1,
     "0=DISABLED": 0,
     "1=ENABLED": 1,
+}
+
+# Option order keeps saved workflows degrading gracefully: a stored
+# boolean false (index 0) maps to AUTO and true (index 1) to MMAP,
+# matching the deprecated use_mmap widget these replace.
+LOAD_MODES = {
+    "-1=AUTO": -1,
+    "1=MMAP": 1,
+    "0=NONE": 0,
+    "3=MMAP_MLOCK": 3,
+    "2=MLOCK": 2,
+    "4=DIRECT_IO": 4,
+}
+
+LAZY_MODES = {
+    "1=AUTO": 1,
+    "2=ON": 2,
+    "0=OFF": 0,
 }
 
 SPECULATIVE_TYPES = {
@@ -286,17 +330,13 @@ class Qwen3VL_AdvancedConfig:
 
         return {
             "required": {
-                                # ==================================================
+                # ==================================================
                 # MODEL_PRESET_LIST
                 # ==================================================
                 "model_preset": (model_presets_names, {
                     "default": model_presets_names[0],
                     "tooltip": "Select model preset",
                 }),
-                #BUTTON PRESET SAVE
-                #BUTTON PRESET SAVE AS...
-                #BUTTON PRESET DELETE
-
                 # ==================================================
                 # GROUP 1: MODEL / PATHS
                 # ==================================================
@@ -307,16 +347,13 @@ class Qwen3VL_AdvancedConfig:
                 "model_path": ("STRING", {
                     "default": "",
                     "placeholder": "models/Qwen3-VL.gguf",
-                    "tooltip": "Path to GGUF model file. Relative paths are supported (relative to custom_nodes dir).",
+                    "tooltip": "Path to GGUF model file. Relative paths are supported (relative to custom_nodes dir). Sharded files (...-00001-of-00002) are supported, It is sufficient to specify the first file.",
                 }),
-                #BUTTON MODEL BROWSE
                 "mmproj_path": ("STRING", {
                     "default": "",
                     "placeholder": "models/mmproj.gguf (optional)",
                     "tooltip": "Path to multimodal projector file. Required for vision models.",
                 }),
-                #BUTTON MMPROJ BROWSE.
-
                 # ==================================================
                 # GROUP 2: MEMORY / CONTEXT
                 # ==================================================
@@ -329,21 +366,21 @@ class Qwen3VL_AdvancedConfig:
                     "min": 512,
                     "max": 1048576,
                     "step": 512,
-                    "tooltip": "Context size. Rule: image_tokens + input_tokens + max_tokens <= n_ctx.",
+                    "tooltip": "Context size. Rule: image_tokens + input_tokens + max_tokens <= n_ctx. Qwen4: 20480 recommended (images, frames, history and reply share it).",
                 }),
                 "n_batch": ("INT", {
                     "default": 2048,
                     "min": 32,
                     "max": 65536,
                     "step": 32,
-                    "tooltip": "Batch size for prompt processing. Lower = less VRAM, higher = faster.",
+                    "tooltip": "Batch size for prompt processing. Lower = less VRAM, higher = faster. Qwen4: 256.",
                 }),
                 "n_ubatch": ("INT", {
                     "default": 512,
                     "min": 32,
                     "max": 65536,
                     "step": 32,
-                    "tooltip": "Micro-batch size for advanced memory management.",
+                    "tooltip": "Micro-batch size for advanced memory management. Qwen4: 128 (the external MTP draft inherits it).",
                 }),
                 "n_keep": ("INT", {
                     "default": 256,
@@ -364,13 +401,13 @@ class Qwen3VL_AdvancedConfig:
                     "default": "1=F16",
                     "tooltip": "KV-cache quantization type for V. Some variants may not work.",
                 }),
-                "use_mmap": ("BOOLEAN", {
-                    "default": False,
-                    "tooltip": "Enable mmap. On Windows it is often better to turn it off.",
+                "load_mode": (list(LOAD_MODES.keys()), {
+                    "default": "-1=AUTO",
+                    "tooltip": "How llama.cpp loads model weights. NONE = buffered direct read into backend buffers; measured fastest with ~50% lower VRAM reserve than MMAP on Windows. AUTO = library default. MMAP = file-backed, pages loaded on demand (near-instant start, but page faults during prefill). MLOCK variants lock pages in RAM. Replaces the deprecated use_mmap/use_mlock toggles (legacy preset keys are translated automatically).",
                 }),
-                "use_mlock": ("BOOLEAN", {
-                    "default": False,
-                    "tooltip": "Enable mlock. Lock model in RAM to prevent OS swapping.",
+                "lazy_mode": (list(LAZY_MODES.keys()), {
+                    "default": "1=AUTO",
+                    "tooltip": "Lazy reading of large tensors such as per-layer token embeddings: ON reads rows from disk on demand instead of keeping the whole tensor resident in RAM. AUTO enables it for tensors over 4 GiB. OFF keeps lazy tensors fully resident (fastest steady-state, +RAM).",
                 }),
                 "pool_size": ("INT", {
                     "default": 4194304,
@@ -400,7 +437,7 @@ class Qwen3VL_AdvancedConfig:
                     "min": 16,
                     "max": 131072,
                     "step": 16,
-                    "tooltip": "Maximum number of tokens to generate. Thinking models usually need more.",
+                    "tooltip": "Maximum number of tokens to generate. Thinking models usually need more. Qwen4: the whole reply, including reasoning.",
                 }),
                 "temperature": ("FLOAT", {
                     "default": 0.7,
@@ -452,23 +489,6 @@ class Qwen3VL_AdvancedConfig:
                     "step": 0.05,
                     "tooltip": "Penalty based on token frequency. Positive values reduce repetition.",
                 }),
-                "enable_thinking": ("BOOLEAN", {
-                    "default": False,
-                    "tooltip": "Enable thinking/reasoning process (for Gemma, Qwen, MiniCPM, GLM, etc.).",
-                }),
-                "remove_thinking": ("BOOLEAN", {
-                    "default": False,
-                    "tooltip": "Remove <think>...</think> or <|channel>...<channel|> section in text",
-                }),
-                "answer_delimiter": ("STRING", {
-                    "default": "",
-                    "multiline": False,
-                    "tooltip": "Use this for non-standard models to clean up the output. Enter the token where the real answer starts, and the node will automatically cut out all thinking processes and technical tags generated prior to it.",
-                }),
-                "force_reasoning": ("BOOLEAN", {
-                    "default": False,
-                    "tooltip": "For Qwen3: force reasoning mode even on simple queries.",
-                }),
                 "words_to_ban": ("STRING", {
                     "default": "",
                     "multiline": False,
@@ -486,20 +506,34 @@ class Qwen3VL_AdvancedConfig:
                 "n_gpu_layers": ("INT", {
                     "default": -1,
                     "min": -1,
-                    "max": 999,
+                    "max": 10240,
                     "step": 1,
-                    "tooltip": "Number of layers to offload to GPU. -1 = all, 0 = CPU only.",
+                    "tooltip": "Number of layers to offload to GPU. -1 = all, 0 = CPU only. Qwen4: 'all' with n_cpu_moe 9 (vision) or 10 (text + MTP).",
                 }),
                 "n_cpu_moe": ("INT", {
                     "default": 0,
                     "min": 0,
-                    "max": 128,
+                    "max": 10240,
                     "step": 1,
-                    "tooltip": "For MoE models: number of experts to keep on CPU. Saves VRAM. Slower than full GPU offload, but faster and more stable than letting the OS swap when VRAM is overcommitted.",
+                    "tooltip": "For MoE models: number of experts to keep on CPU. Saves VRAM. Slower than full GPU offload, but faster and more stable than letting the OS swap when VRAM is overcommitted. Qwen4: 9 for image chat, 10 for short text with MTP.",
                 }),
                 "cpu_moe": ("BOOLEAN", {
                     "default": False,
                     "tooltip": "For MoE models: unload ALL experts into RAM. Minimal VRAM usage.",
+                }),
+                "moe_cache_size": ("INT", {
+                    "default": 0,
+                    "min": 0,
+                    "max": 1048576,
+                    "step": 1,
+                    "tooltip": "Size of the MoE expert cache in MB. 0 = disabled."
+                }),
+                "moe_cache_cpu_share": ("FLOAT", {
+                    "default": 0.0,
+                    "min": 0.0,
+                    "max": 1.0,
+                    "step": 0.1,
+                    "tooltip": "The proportion of MoE cache misses computed on the CPU (0.0–1.0)."
                 }),
                 "n_threads": ("INT", {
                     "default": 8,
@@ -543,15 +577,11 @@ class Qwen3VL_AdvancedConfig:
                 }),
                 "chat_handler": (CHAT_HANDLERS, {
                     "default": "none",
-                    "tooltip": "Chat handler for multimodal models.",
+                    "tooltip": "Chat handler for multimodal models. Qwen4: select 'qwen4' — the GGUF template and mmproj are used directly (no extra projector path on the handler).",
                 }),
                 "chat_format": (CHAT_FORMATS, {
                     "default": "none",
                     "tooltip": "Chat format for text-only models.",
-                }),
-                "chat_format_from_gguf": ("BOOLEAN", {
-                    "default": False,
-                    "tooltip": "Force loading chat template from the GGUF metadata. Note: Does not work with images/audio/video.",
                 }),
                 "system_prompt_default": ("STRING", {
                     "multiline": False,
@@ -591,6 +621,96 @@ class Qwen3VL_AdvancedConfig:
                 }),
 
                 # ==================================================
+                # GROUP 5b: Thinking & Template Parameters
+                # ==================================================
+                "💭 Thinking": ("BOOLEAN", {
+                    "default": False,
+                    "tooltip": "Show/hide group: Qwen4 reasoning controls. Requires chat_handler='qwen4' and llama-cpp-python >= 0.4.10.",
+                }),
+                "enable_thinking": ("BOOLEAN", {
+                    "default": False,
+                    "tooltip": "Master on/off switch for the model's reasoning pass. "
+                               "When OFF, the template does not open a reasoning block and "
+                               "reasoning_effort is ignored. Requires more output tokens.",
+                }),
+                "reasoning_effort": (["off", "low", "high", "xhigh"], {
+                    "default": "high",
+                    "tooltip": "How much the model thinks when enable_thinking is ON. "
+                               "Only the 4 levels accepted by Qwen4's template are listed here. "
+                               "For other models (e.g. Muse Glimmer, gpt-oss) that accept 'medium' use reasoning_effort_custom. "
+                               "This widget is ignored when enable_thinking is OFF.",
+                }),
+                "reasoning_effort_custom": ("STRING", {
+                    "default": "",
+                    "multiline": False,
+                    "tooltip": "Custom effort string, overrides reasoning_effort. "
+                               "Use for values not in the dropdown (e.g. 'medium', 'adaptive', 'no_think'). "
+                               "Setting this to 'off'/'none'/'false'/'disabled' is equivalent to "
+                               "enable_thinking = False.",
+                }),
+                "remove_thinking": ("BOOLEAN", {
+                    "default": False,
+                    "tooltip": "Extract <think>...</think> (or reasoning_start/reasoning_end) "
+                               "and <|channel>...<channel|> blocks from the output text "
+                               "and return them as a separate 'reasoning' field. "
+                               "Independent of enable_thinking: works even if the model thinks "
+                               "despite thinking being disabled (some models ignore the toggle).",
+                }),
+                "preserve_thinking": ("BOOLEAN", {
+                    "default": False,
+                    "tooltip": "Qwen4 template variable preserve_thinking. When False, reasoning from earlier assistant turns is dropped (kept only on and after the last user turn).",
+                }),
+                "force_reasoning": ("BOOLEAN", {
+                    "default": False,
+                    "tooltip": "For Qwen3: force reasoning mode even on simple queries.",
+                }),
+                "reasoning_budget": ("INT", {
+                    "default": -1,
+                    "min": -1,
+                    "max": 131072,
+                    "step": 1,
+                    "tooltip": "Reasoning_budget in tokens. -1 = no separate limit, 0 = start the answer immediately. max_tokens still limits the whole reply.",
+                }),
+                "reasoning_start_in_prompt": ("BOOLEAN", {
+                    "default": False,
+                    "tooltip": "Tell the engine that the template already opened <think> in the prompt.",
+                }),
+                "reasoning_budget_message": ("STRING", {
+                    "default": "",
+                    "tooltip": "Optional message inserted before reasoning_end when the reasoning budget is exhausted.",
+                }),
+                "reasoning_start_max_tokens": ("INT", {
+                    "default": 32,
+                    "min": 1,
+                    "max": 4096,
+                    "step": 1,
+                    "tooltip": "Maximum tokens scanned at the start of generation to find the reasoning_start marker. "
+                               "If the model does not emit it within this many tokens, the reasoning sampler stays "
+                               "inactive and the output is treated as a normal reply. Raise it for models that emit "
+                               "a long preamble before <think>. Ignored when reasoning_budget = -1.",
+                }),
+                "reasoning_start": ("STRING", {
+                    "default": "<think>",
+                    "tooltip": "Reasoning start marker used for streaming and output splitting.",
+                }),
+                "reasoning_end": ("STRING", {
+                    "default": "</think>",
+                    "tooltip": "Reasoning end marker. The tokenizer keeps it visible across streaming chunks.",
+                }),
+                "answer_delimiter": ("STRING", {
+                    "default": "",
+                    "multiline": False,
+                    "tooltip": "Use this for non-standard models to clean up the output. Enter the token where the real answer starts, and the node will automatically cut out all thinking processes and technical tags generated prior to it.",
+                }),
+                "reasoning_tokenizer_patch": ("BOOLEAN", {
+                    "default": True,
+                    "tooltip": "Keep the reasoning_end marker visible when it straddles streaming chunks "
+                               "(patches the llama.cpp tokenizer's detokenize). "
+                               "Cost is negligible (~one int comparison per detokenize call). "
+                               "Disable only if you hit a tokenizer-related bug.",
+                }),
+
+                # ==================================================
                 # GROUP 6: PROMPT TEMPLATE
                 # ==================================================
                 "📝 Prompt Template": ("BOOLEAN", {
@@ -620,8 +740,8 @@ class Qwen3VL_AdvancedConfig:
                     "tooltip": "Show/hide group: image/audio/video limits and quality.",
                 }),
                 "force_mmproj": ("BOOLEAN", {
-                    "default": True,
-                    "tooltip": "Load mmproj even without media inputs (preserves template for enable_thinking).",
+                    "default": False,
+                    "tooltip": "Load mmproj even without media inputs. For backward compatibility.",
                 }),
                 "image_min_tokens": ("INT", {
                     "default": 0,
@@ -635,19 +755,19 @@ class Qwen3VL_AdvancedConfig:
                     "min": 0,
                     "max": 65536,
                     "step": 1,
-                    "tooltip": "Maximum tokens for image embeddings. 0 = not set.",
+                    "tooltip": "Maximum tokens for image embeddings. 0 = not set. Qwen4: 384 in the reference image benchmark.",
                 }),
                 "max_images": ("INT", {
                     "default": 10,
                     "min": 0,
-                    "max": 100,
+                    "max": 1024,
                     "step": 1,
                     "tooltip": "Limit on the total number of incoming images.",
                 }),
                 "max_frames": ("INT", {
                     "default": 24,
                     "min": 0,
-                    "max": 512,
+                    "max": 10240,
                     "step": 1,
                     "tooltip": "Limit on video frames. More frames require larger context.",
                 }),
@@ -680,11 +800,16 @@ class Qwen3VL_AdvancedConfig:
                     "tooltip": "JPEG quality (1-100) when encoding video frames to data URIs (image video mode only)",
                 }),
                 "video_mode": (["native", "images"], {
-                    "default": "images",
+                    "default": "native",
                     "tooltip": "Video processing mode. \"native\": Video processing on the llama side (requires llama-cpp-python version 4.0.0 or higher);"
                     "uses ffmpeg for video encoding; preserves temporal sequence understanding but requires the model to support video." 
                     "\"images\": extracts frames and processes them as individual images."
                     "Use \"native\" for better temporal coherence, and \"images\" for compatibility with all models or if ffmpeg is missing from the system (not in PATH or the \"python_embeded\\Scripts\" folder).",
+                }),
+                "video_ffmpeg_bin_dir": ("STRING", {
+                    "default": "",
+                    "placeholder": "C:\\ffmpeg\\bin (optional)",
+                    "tooltip": "Directory containing ffmpeg and ffprobe. Qwen4: needed for MP4/WebM/M4S video chat; empty uses PATH.",
                 }),
                 "video_fps_target": ("FLOAT", {
                     "default": 1.0,
@@ -700,12 +825,35 @@ class Qwen3VL_AdvancedConfig:
                     "step": 100,
                     "tooltip": "Interval in milliseconds between timestamp markers injected into the video stream (native video mode only). Smaller values (1000-2000ms) provide finer temporal granularity for precise event localization but increase token count. Larger values (5000-10000ms) reduce overhead for long videos where exact timing is less critical. Set to 0 to disable timestamps entirely.",
                 }),
+                "video_no_soundtrack": ("BOOLEAN", {
+                    "default": True,
+                    "tooltip": "Qwen4: use video frames only, ignore the audio soundtrack.",
+                }),
                 "mmproj_batch_max_tokens": ("INT", {
                     "default": 1024,
                     "min": 0,
                     "max": 1048576,
                     "step": 1,
                     "tooltip": "Maximum batch size for the multimodal projector (mmproj). Multimodal tasks require more VRAM per token than standard text, so this value is typically lower than n_batch. Reduce if VRAM is insufficient (to 512 or 256) or increase for faster processing if memory allows.",
+                }),
+                "image_content_key": ("STRING", { 
+                    "default": "image_url",
+                    "tooltip": "Key used for image parts in the chat content array: "
+                               "{'type': KEY, KEY: {...}}. "
+                               "Standard OpenAI-compatible value is 'image_url'. "
+                               "Some handlers expect 'image' instead — set it here if images are ignored.",
+                }),
+                "audio_content_key": ("STRING", {
+                    "default": "input_audio",
+                    "tooltip": "Key used for audio parts in the chat content array. "
+                               "Standard OpenAI-compatible value is 'input_audio'. "
+                               "Change only if your handler uses a different key.",
+                }),
+                "video_content_key": ("STRING", { 
+                    "default": "video",
+                    "tooltip": "Key used for native video parts in the chat content array. "
+                               "No OpenAI standard exists; the llama.cpp generic MTMD handler uses 'video' "
+                               "with a file path as the value.",
                 }),
 
                 # ==================================================
@@ -717,11 +865,11 @@ class Qwen3VL_AdvancedConfig:
                 }),
                 "speculative_enabled": ("BOOLEAN", {
                     "default": False,
-                    "tooltip": "Master switch to enable speculative decoding. Disabled automatically for multimodal inputs.",
+                    "tooltip": "Master switch to enable speculative decoding. Qwen4: external MTP can be combined with mmproj and media.",
                 }),
                 "speculative_type": (list(SPECULATIVE_TYPES.keys()), {
                     "default": "3=MTP (Multi-token Prediction)",
-                    "tooltip": "Speculative algorithm type. 3=MTP (best for Qwen3), 4/5=DFlash/DSpark (requires external draft), 7/8=N-gram (no draft model needed, good for code/JSON).",
+                    "tooltip": "Speculative algorithm type. 3=MTP (best for Qwen3), 4/5=DFlash/DSpark (requires external draft), 7/8=N-gram (no draft model needed, good for code/JSON). Qwen4: use 3=MTP with the external mtp-Q8_0.gguf draft.",
                 }),
                 "draft_n_max": ("INT", {
                     "default": 2,
@@ -741,14 +889,40 @@ class Qwen3VL_AdvancedConfig:
                 "draft_model_path": ("STRING", {
                     "default": "",
                     "placeholder": "models/draft-model.gguf (optional)",
-                    "tooltip": "Path to external draft GGUF model. Required for DFlash/DSpark. Leave empty for built-in MTP or N-gram.",
+                    "tooltip": "Path to external draft GGUF model. Required for DFlash/DSpark. Leave empty for built-in MTP or N-gram. Qwen4: mtp-Q8_0.gguf (external MTP).",
                 }),
                 "draft_n_gpu_layers": ("INT", {
                     "default": -1,
-                    "min": -1,
+                    "min": -2,
                     "max": 999,
                     "step": 1,
-                    "tooltip": "Number of layers to offload for the external draft model. -1 = all, 0 = CPU.",
+                    "tooltip": "Number of layers to offload for the external draft model. "
+                               "-1 = 'auto': offload as many layers as fit in VRAM, considering the target model's "
+                               "memory usage (adaptive, safe). "
+                               "-2 = 'all': force-offload every layer to GPU regardless of VRAM pressure "
+                               "(may cause OOM or slowdown on tight memory). "
+                               "0 = keep all draft layers on CPU. "
+                               "N > 0 = offload exactly N layers. "
+                               "For most cases, -1 is the right choice. Use -2 only if you are sure the draft model "
+                               "fully fits in VRAM and want to eliminate CPU fallback.",
+                }),
+                "draft_n_ubatch": ("INT", {
+                    "default": 0,
+                    "min": 0,
+                    "max": 65536,
+                    "step": 1,
+                    "tooltip": "Physical micro-batch of the draft model. 0 = inherit the target n_ubatch. Qwen4: 128 works in the reference benchmark.",
+                }),
+                "draft_cpu_moe": ("BOOLEAN", {
+                    "default": False,
+                    "tooltip": "Keep all draft experts on CPU. Qwen4: keep False so the MTP experts stay on GPU.",
+                }),
+                "draft_n_cpu_moe": ("INT", {
+                    "default": 0,
+                    "min": 0,
+                    "max": 128,
+                    "step": 1,
+                    "tooltip": "Number of draft layers whose experts stay on CPU. 0 = GPU. Qwen4: 0 is recommended.",
                 }),
                 "draft_backend_sampling": ("BOOLEAN", {
                     "default": True,
@@ -864,12 +1038,26 @@ class Qwen3VL_AdvancedConfig:
                     "default": False,
                     "tooltip": "Print the final LLM text output to console.",
                 }),
+                "debug_reasoning": ("BOOLEAN", {
+                    "default": False,
+                    "tooltip": "Print reasoning length, the </think> boundary and reasoning tokens to console.",
+                }),
+                "debug_native_log": ("BOOLEAN", {
+                    "default": False,
+                    "tooltip": "Raise llama.cpp log verbosity for this inference instead of using verbose=True.",
+                }),
+                "debug_log_filters": ("STRING", {
+                    "default": "",
+                    "multiline": False,
+                    "placeholder": "substring1,substring2",
+                    "tooltip": "Comma-separated log filter substrings passed to llama_cpp._logger.set_log_filters.",
+                }),
                 "raw_output": ("BOOLEAN", {
                     "default": False,
                     "tooltip": "If True, disables output.strip() (keeps leading/trailing whitespaces).",
                 }),
                 "streaming_mode": ("BOOLEAN", {
-                    "default": False,
+                    "default": True,
                     "tooltip": "Enables token streaming to allow interrupting generation via the ComfyUI 'Interrupt' button. Adds a negligible overhead (~1%), but guarantees you can manually stop long responses. Recommended if you often need to cancel generations.",
                 }),
                 "clearing_cache": ("BOOLEAN", {
@@ -883,6 +1071,22 @@ class Qwen3VL_AdvancedConfig:
                 "force_gc_unload": ("BOOLEAN", {
                     "default": False,
                     "tooltip": "Force garbage collection after deleting the LLM model.",
+                }),
+                "batch_limit": ("INT", {
+                    "default": 10,
+                    "min": 1,
+                    "max": 1024,
+                    "step": 1,
+                    "tooltip": "Batch dispatch mode only (direct_clean_batch / keep_vram_batch). "
+                               "Number of accumulated results to collect before flushing to Part B. "
+                               "Higher = fewer Part B executions, but more RAM held in the accumulator. "
+                               "Flush also happens on the last queued task regardless of this value.",
+                }),
+                "interrupt_mode": (["interrupt", "blocking"], {
+                    "default": "interrupt",
+                    "tooltip": "Batch dispatch mode only. How intermediate (accumulating) tasks stop downstream execution:\n"
+                               "• interrupt — raises InterruptProcessingException; jobs show as interrupted in history.\n"
+                               "• blocking — uses ExecutionBlocker; cleaner history, but requires ComfyUI ExecutionBlocker support.",
                 }),
                 "script": ("STRING", {
                     "default": "qwen3vl_run.py",
@@ -930,12 +1134,20 @@ class Qwen3VL_AdvancedConfig:
         def g(name, default=None):
             return kwargs.get(name, default)
 
+        def mode_int(name, modes, default_label):
+            value = g(name, default_label)
+            if isinstance(value, str):
+                return modes.get(value, modes[default_label])
+            if isinstance(value, bool):
+                return int(value)
+            if isinstance(value, int):
+                return value
+            return modes[default_label]
+
         # --------------------------------------------------------------
         # 1. base config
         # --------------------------------------------------------------
-        config = {
-            "script": g("script", "qwen3vl_run.py") or "qwen3vl_run.py",
-        }
+        config = { }
 
         # --------------------------------------------------------------
         # build local_params dict
@@ -953,8 +1165,8 @@ class Qwen3VL_AdvancedConfig:
             "n_keep": g("n_keep", 256),
             "logits_all": g("logits_all", False),
             "offload_kqv": g("offload_kqv", True),
-            "use_mmap": g("use_mmap", False),
-            "use_mlock": g("use_mlock", False),
+            "load_mode": mode_int("load_mode", LOAD_MODES, "-1=AUTO"),
+            "lazy_mode": mode_int("lazy_mode", LAZY_MODES, "1=AUTO"),
             "pool_size": g("pool_size", 4194304),
             "swa_full": g("swa_full", False),
             "type_k": GGML_TYPES.get(g("type_k", "1=F16"), 1),
@@ -975,6 +1187,8 @@ class Qwen3VL_AdvancedConfig:
             "n_gpu_layers": g("n_gpu_layers", -1),
             "n_cpu_moe": g("n_cpu_moe", 0),
             "cpu_moe": g("cpu_moe", False),
+            "moe_cache_size": g("moe_cache_size", 0),
+            "moe_cache_cpu_share": g("moe_cache_cpu_share", 0.0),
             "n_threads": g("n_threads", 8),
             "flash_attn_type": FLASH_ATTN_TYPES.get(g("flash_attn_type", "-1=AUTO"), -1),
             "split_mode": SPLIT_MODES.get(g("split_mode", "0=NONE"), 0),
@@ -985,8 +1199,16 @@ class Qwen3VL_AdvancedConfig:
             # chat format
             "chat_handler": g("chat_handler", "none"),
             "chat_format": g("chat_format", "none"),
-            "chat_format_from_gguf": g("chat_format_from_gguf", False),
             "enable_thinking": g("enable_thinking", False),
+            "reasoning_effort": g("reasoning_effort", "high"),
+            "reasoning_effort_custom": g("reasoning_effort_custom", ""),
+            "preserve_thinking": g("preserve_thinking", False),
+            "reasoning_budget": g("reasoning_budget", -1),
+            "reasoning_start_in_prompt": g("reasoning_start_in_prompt", False),
+            "reasoning_start": g("reasoning_start", "<think>"),
+            "reasoning_end": g("reasoning_end", "</think>"),
+            "reasoning_budget_message": g("reasoning_budget_message", ""),
+            "reasoning_start_max_tokens": g("reasoning_start_max_tokens", 32),
             "remove_thinking": g("remove_thinking", False),
             "answer_delimiter": g("answer_delimiter", ""),
             "force_reasoning": g("force_reasoning", False),
@@ -1010,10 +1232,15 @@ class Qwen3VL_AdvancedConfig:
             "audio_sample_rate": g("audio_sample_rate", 0),
             "image_quality": g("image_quality", 95),
             "frame_quality": g("frame_quality", 75),
-            "video_mode": g("video_mode", "images"),
+            "video_mode": g("video_mode", "native"),
             "video_fps_target": g("video_fps_target", 1.0),
             "video_timestamp_interval_ms": g("video_timestamp_interval_ms", 5000),
+            "video_ffmpeg_bin_dir": g("video_ffmpeg_bin_dir", ""),
+            "video_no_soundtrack": g("video_no_soundtrack", True),
             "mmproj_batch_max_tokens": g("mmproj_batch_max_tokens", 1024),
+            "image_content_key": g("image_content_key", "image_url"),
+            "audio_content_key": g("audio_content_key", "input_audio"),
+            "video_content_key": g("video_content_key", "video"),
 
             # speculative decoding
             "speculative_enabled": g("speculative_enabled", False),
@@ -1024,6 +1251,9 @@ class Qwen3VL_AdvancedConfig:
             "draft_n_max": g("draft_n_max", 2),
             "draft_p_min": g("draft_p_min", 0.0),
             "draft_n_gpu_layers": g("draft_n_gpu_layers", -1),
+            "draft_n_ubatch": g("draft_n_ubatch", 0),
+            "draft_cpu_moe": g("draft_cpu_moe", False),
+            "draft_n_cpu_moe": g("draft_n_cpu_moe", 0),
             "draft_backend_sampling": g("draft_backend_sampling", True),
             "ngram_min_hits": g("ngram_min_hits", 1),
             "ngram_max_entries_per_key": g("ngram_max_entries_per_key", 4),
@@ -1053,11 +1283,18 @@ class Qwen3VL_AdvancedConfig:
             "verbose": g("verbose", False),
             "debug": g("debug", True),
             "debug_output": g("debug_output", False),
+            "debug_reasoning": g("debug_reasoning", False),
+            "debug_native_log": g("debug_native_log", False),
+            "debug_log_filters": g("debug_log_filters", ""),
             "clearing_cache": g("clearing_cache", True),
             "force_gc_start": g("force_gc_start", False),
             "force_gc_unload": g("force_gc_unload", False),
             "raw_output": g("raw_output", False),
-            "streaming_mode": g("streaming_mode", False),
+            "streaming_mode": g("streaming_mode", True),
+            "batch_limit": g("batch_limit", 10),
+            "interrupt_mode": g("interrupt_mode", "interrupt"),
+
+            "script": g("script", "qwen3vl_run.py") or "qwen3vl_run.py",
         }
 
         # --------------------------------------------------------------
@@ -2042,9 +2279,9 @@ class Qwen3VL_SamplingConfig:
     def build_config(self,
     	             max_tokens: int = 2048,
                      temperature: float = 0.7,
-                     top_p: float = 0.95,
+                     top_p: float = 0.92,
                      min_p: float = 0.05,
-                     top_k: int = 40,
+                     top_k: int = 0,
                      repeat_penalty: float = 1.1,
                      presence_penalty: float = 0.0,
                      frequency_penalty: float = 0.0,

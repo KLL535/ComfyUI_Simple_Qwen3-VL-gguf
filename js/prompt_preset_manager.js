@@ -22,8 +22,8 @@ const GROUP_FIELDS = {
     "📝 User Prompt Template": ["user_prompt_template"]
 };
 const GROUP_BUTTONS = [
-    { icon: "📝", name: "📝 System Prompt", title: "System Prompt" },
-    { icon: "📝", name: "📝 User Prompt Template", title: "User Prompt Template" },
+    { icon: "📝 System Prompt", name: "📝 System Prompt", title: "System Prompt" },
+    { icon: "📝 User Prompt", name: "📝 User Prompt Template", title: "User Prompt Template" },
 ];
 
 app.registerExtension({

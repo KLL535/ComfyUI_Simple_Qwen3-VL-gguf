@@ -1,9 +1,9 @@
-Simple gguf LLM JoyCaption, Qwen3-3.8, Gemma4, Muse-Glimmer and others model loader for Comfy-UI.
+Simple gguf LLM JoyCaption, Qwen3-Qwen4, Gemma4, Muse-Glimmer and others model loader for Comfy-UI.
 
 # Why need this version?
 This version was created to meet my requirements:
 1. The model must support gguf (gguf models run faster than transformer models).
-2. The model must support the Qwen3-VL, Qwen3.5-3.8, Gemma4 multimodal model.
+2. The model must support the Qwen3-VL, Qwen3, Qwen4, Gemma4 multimodal model.
 3. The node should be easily adaptable to work with any new released model.
 4. After running, the node must be completely cleared from memory, leaving no garbage behind. This is important. Next come very resource-intensive processes that require ALL the memory. (Yes, the model will have to be reloaded every time, but this is better than storing the model as dead weight while heavier tasks suffer from lack of memory and run slower).
 In the latest update added a new `keep_vram` mode, which allows you to keep the model from being unloaded from memory. Convenient for small models and batch modes.
@@ -13,6 +13,9 @@ In the latest update added a new `keep_vram` mode, which allows you to keep the 
 
 **Nightly (tests)**
 
+- New config: "moe_cache_size", "moe_cache_cpu_share", 
+- New config: "batch_limit", "interrupt_mode", "image_content_key", "audio_content_key", "video_content_key".
+- Qwen4 support (`chat_handler: "qwen4"`, requires `llama-cpp-python>=0.4.10`). Use the single GGUF with or sharded GGUF (-00001-of-00002), mmproj projector, and optionally an external MTP draft; The `Thinking & Template Parameters` group controls reasoning effort (`off`/`low`/`high`/`xhigh`, default `high`) and budget; the output node now has a `reasoning` socket. New console debug switches: `debug_reasoning`, `debug_native_log`, `debug_log_filters`.
 - Add new batch modes.
 - Add multimodal embedder.
 - Support for a new generic handler.
@@ -109,6 +112,7 @@ Check the version number of llama-cpp-python from **JamePeng** you're using:
 - Version 0.3.17 or latest supports qwen3-VL.
 - Version 0.3.30 or latest supports qwen3.5.
 - Version 0.3.35 or latest supports gemma4.
+- Version 0.4.10 or latest supports Qwen4 and its reasoning-effort template options.
 
 ### Variant 1 - Download WHL
 
@@ -246,6 +250,22 @@ RTX 20-series → 75
 <details>
 
 <summary>Simple bat file for fast rebuild</summary>
+
+The latest (final) main repository + the versions of the llama.cpp that strictly correspond to it:
+
+```bat
+cd llama-cpp-python
+git pull --rebase
+git submodule update --init --recursive --force
+call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
+set CMAKE_GENERATOR=Ninja
+set MAX_JOBS=16
+set CMAKE_ARGS=-DGGML_CUDA=on -DCMAKE_CUDA_ARCHITECTURES=120 -DGGML_CUDA_FA=ON -DGGML_CUDA_FA_ALL_QUANTS=ON -DCMAKE_BUILD_TYPE=Release
+I:\ComfyUI\python_embeded\python.exe -m pip install . --no-cache-dir --no-build-isolation
+pause
+```
+
+Or the latest (final) main repository + latest (final) llama.cpp:
 
 ```bat
 cd llama-cpp-python\vendor\llama.cpp\
@@ -387,10 +407,10 @@ LoadImage → Pipe to any → [pipe]  SQVLM  [pipe] → Pipe from any → UseIma
 No concurrent workflows. Do not run any other workflow or node in parallel while a *_batch run is in progress — the shared accumulator will mix results.
 One batch node per workflow. Using multiple *_batch nodes in the same graph is not supported.
 
-Controls for *_batch modes (set via config_override)
+Controls for *_batch modes
 | Key | Values | Default | Meaning |
 |--------|--------|--------|--------|
-| batch_limit | int | 20 | Flush accumulated results every N tasks, even if the queue is not empty. |
+| batch_limit | int | 10 | Flush accumulated results every N tasks, even if the queue is not empty. |
 | interrupt_mode | str | interrupt | How intermediate tasks are stopped. "interrupt" marks them as "failed" in history. "blocking" uses ExecutionBlocker, but for me, this runs more slowly. |
 
 </details>
@@ -426,6 +446,7 @@ Controls for *_batch modes (set via config_override)
 - `conditioning`: *CONDITIONING* - For embedding mode only
 - `system preset`: *STRING* - Current system prompt (if you want to keep it)
 - `user preset`: *STRING* - Current user prompt (if you want to keep it)
+- `reasoning`: *STRING* - Reasoning/thinking content (if it was removed by `remove_thinking`)
 
 </details>
 
@@ -483,8 +504,8 @@ Possible model configurations that can be passed to the `config_override` input.
 | offload_kqv | bool | True | Offload KV Cache to GPU. Turn OFF to save VRAM (will be slower). Prevents VRAM overflow |
 | type_k | dropdown/int | 1=F16 | KV-cache quantization type for Keys. Controls compression/quantization level. 💡 Some variants may not work with all model | 
 | type_v | dropdown/int | 1=F16 | KV-cache quantization type for Values. Same as type_k but for Value tensors | 
-| use_mmap | bool | False | Enable memory mapping for model loading. 💡 On Windows, it's often better to turn OFF for stability |
-| use_mlock | bool | False | Enable mlock. Lock model in RAM to prevent OS swapping. Uses more RAM but prevents page faults |
+| load_mode | dropdown/int | -1=AUTO | How llama.cpp loads model weights: `NONE` (buffered direct read into backend buffers — measured fastest with ~50% lower VRAM reserve than MMAP on Windows/Qwen4), `AUTO` (library default), `MMAP` (file-backed, pages on demand; near-instant start but page faults during prefill), `MLOCK`/`MMAP_MLOCK` (lock pages in RAM), `DIRECT_IO`. Replaces the deprecated `use_mmap`/`use_mlock` toggles, which llama-cpp-python ≥0.4.x ignores; legacy keys in presets are translated automatically (`use_mmap → 1=MMAP`, `use_mlock → 2=MLOCK`, both → `3=MMAP_MLOCK`) |
+| lazy_mode | dropdown/int | 1=AUTO | Lazy reading of large tensors such as per-layer token embeddings: `ON` reads rows from disk on demand instead of keeping the whole tensor resident in RAM; `AUTO` enables it for tensors over 4 GiB; `OFF` always keeps them resident (fastest steady-state, +RAM) |
 | pool_size | int | 4194304 | Memory pool size for llama.cpp. Increase if you get ggml_new_object: not enough space |
 | logits_all | bool | False | Evaluate logits for ALL tokens (not just last one). Required for perplexity evaluation, but significantly increases VRAM and time |
 | swa_full | bool | False | Enable full Sliding Window Attention context. Required for some models (Mistral/Gemma) to prevent truncation |
@@ -500,10 +521,6 @@ Possible model configurations that can be passed to the `config_override` input.
 | repeat_penalty | float | 1.1 | Penalty for repeating tokens. Values >1 discourage repetition loops. 1.1 is mild, 1.5+ is aggressive |
 | presence_penalty | float | 0.0 | Penalty based on token presence. Positive values encourage new topics, negative favor repetition |
 | frequency_penalty | float | 0.0 | Penalty based on token frequency. Positive values reduce repetition of common words |
-| enable_thinking | bool | False | Enable thinking/reasoning process for Gemma, Qwen, MiniCPM, GLM models. Requires more output tokens |
-| remove_thinking | bool | False | Cleans model output by removing `<think>...</think>` sections. |
-| answer_delimiter | string | "" | **[if remove_thinking = true]** Use this for non-standard models to clean up the output. Enter the token where the real answer starts, and the node will automatically cut out all thinking processes and technical tags generated prior to it |
-| force_reasoning | bool | False | For Qwen3: force reasoning mode even on simple queries. Makes model always "think" before answering |
 | words_to_ban | string | "" | Comma-separated list of banned words. Applies logit_bias of -100 to their tokens. Example: woman,Woman,man,Man |
 
 ⚙️ Hardware & Acceleration
@@ -513,6 +530,8 @@ Possible model configurations that can be passed to the `config_override` input.
 | n_gpu_layers | int | -1 | Layers to offload to GPU. -1 = all, 0 = CPU only. Reduce if OOM (try 40→35→30) |
 | n_cpu_moe | int | 0 | For MoE models: experts to keep on CPU. Saves VRAM. Slower than full GPU, but faster/stable than OS swap |
 | cpu_moe | bool | False | For MoE models: unload ALL experts into RAM. Minimal VRAM usage, slower inference |
+| moe_cache_size | int | 0 | ize of the MoE expert cache in MB. 0 = disabled. |
+| moe_cache_cpu_share | float | 0.0 | The proportion of MoE cache misses computed on the CPU (0.0–1.0). |
 | n_threads | int | 8 | CPU threads for inference. Match physical cores (not hyperthreads) for best performance |
 | flash_attn_type | dropdown/int | -1=AUTO | Flash Attention backend. Requires compatible llama.cpp build. AUTO selects best available |
 | split_mode | dropdown/int | 0-NONE | GPU splitting: 0=NONE (single GPU), 1=LAYER (distribute layers), 2=ROW (tensor parallelism) |
@@ -524,9 +543,8 @@ Possible model configurations that can be passed to the `config_override` input.
 
 | Field | Type | Default | Description |
 |--------|--------|--------|--------|
-| chat_handler | dropdown/string | "none" | Chat handler for multimodal models: gemma4, qwen35, qwen3, qwen25, llava16, minicpmv45, etc. Required for vision models |
+| chat_handler | dropdown/string | "none" | Chat handler for multimodal models: qwen4, gemma4, qwen35, qwen3, qwen25, llava16, minicpmv45, etc. Required for vision models |
 | chat_format | dropdown/string | "none" | Chat format for text-only models: llama-2, llama-3, chatml, alpaca, etc. Not needed if chat_handler is set |
-| chat_format_from_gguf | bool | False | Force loading chat template from GGUF metadata. 💡 **Does NOT work with images/audio/video** |
 | system_prompt_default | string | "" | Default system prompt for the model. Used when no preset or override is provided | 
 | system_preset_to_user_prompt | bool | False | Move system preset from system prompt role to user prompt role. Useful for models that follow user prompts better | 
 | user_prompt_after_content | bool | True | Insert user_prompt AFTER image/audio/video content. False = insert before |
@@ -535,6 +553,27 @@ Possible model configurations that can be passed to the `config_override` input.
 | add_image_id | string | "" | Template to label images: `\n[Image {num}]:`. {num} = image index. Helps model distinguish multiple images | 
 | add_frame_id | string | "" | Template to label video frames: `\n[Frame {num}]:`. Useful for video understanding tasks | 
 | add_audio_id | string | "" | Template to label audio files: `\n[Audio {num}]:`. For multi-audio scenarios | 
+
+💭 Thinking & Template Parameters
+
+Everything related to "thinking" has been moved here.
+
+| Field | Type | Default | Description |
+|--------|--------|--------|--------|
+| enable_thinking | bool | False | Master on/off switch for the model's reasoning pass. Requires more output tokens. When OFF, the template does not open a reasoning block and reasoning_effort is ignored.  |
+| reasoning_effort | dropdown | high | Reasoning effort written into the Qwen4 GGUF chat template: `off`, `low`, `high` (template default), `xhigh`. `medium` and `max` are rejected by the template. Ignored when `enable_thinking = false` |
+| reasoning_effort_custom | string |  | Custom effort string, overrides reasoning_effort. Use for values not in the dropdown (e.g. 'medium', 'adaptive', 'no_think'). Setting this to 'off'/'none'/'false'/'disabled' is equivalent to "enable_thinking = False |
+| remove_thinking | bool | False | Extract <think>...</think> (or reasoning_start/reasoning_end) and <|channel>...<channel|> blocks from the output text and return them as a separate 'reasoning' field. Independent of enable_thinking: works even if the model thinks despite thinking being disabled (some models ignore the toggle). |
+| preserve_thinking | bool | True | Template variable `preserve_thinking`. `True` keeps reasoning from earlier assistant turns in the rendered history; `False` keeps it only on and after the last user turn |
+| force_reasoning | bool | False | For Qwen3: force reasoning mode even on simple queries. Makes model always "think" before answering |
+| reasoning_budget | int | -1 | Hard cap on reasoning tokens (`reasoning_budget`). `-1` = no separate limit, `0` = start the answer immediately. `max_tokens` still limits the whole reply |
+| reasoning_start_in_prompt | bool | False | Tells the engine the template already opened `<think>` in the prompt. Set to `True` for the stock Qwen4 template |
+| reasoning_budget_message | string | "" | Optional message inserted before `reasoning_end` when the reasoning budget is exhausted |
+| reasoning_start_max_tokens | int | 32 | Maximum tokens scanned at the start of generation to find the reasoning_start marker. If the model does not emit it within this many tokens, the reasoning sampler stays inactive and the output is treated as a normal reply. Raise it for models that emit a long preamble before <think>. Ignored when reasoning_budget = -1. |
+| reasoning_start | string | `<think>` | Reasoning start marker used for streaming and output splitting |
+| reasoning_end | string | `</think>` | Reasoning end marker. The tokenizer keeps it visible across streaming chunks |
+| answer_delimiter | string | "" | **[if remove_thinking = true]** Use this for non-standard models to clean up the output. Enter the token where the real answer starts, and the node will automatically cut out all thinking processes and technical tags generated prior to it. |
+| reasoning_tokenizer_patch | bool | True | Keep the reasoning_end marker visible when it straddles streaming chunks (patches the llama.cpp tokenizer's detokenize). Cost is negligible (~one int comparison per detokenize call). Disable only if you hit a tokenizer-related bug. |
 
 💬 Prompt Template
 
@@ -557,6 +596,15 @@ Possible model configurations that can be passed to the `config_override` input.
 | audio_sample_rate | int | 0 | Target sampling frequency for audio resampling. 0 = not set (keep original) | 
 | image_quality | int | 95 | JPEG quality (1-100) when encoding images to data URIs. Higher = better quality, larger size |
 | frame_quality | int | 75 | JPEG quality (1-100) when encoding video frames. Lower than images to save space |
+| video_mode | dropdown | native | `native` = send the video to llama.cpp (requires ffmpeg and a video-capable model). `images` = extract frames and send them as images |
+| video_ffmpeg_bin_dir | string | "" | Directory containing `ffmpeg` and `ffprobe`. Required for `native` video; empty uses PATH. |
+| video_fps_target | float | 1.0 | Target frames per second for native video. Lower (0.5-2.0) saves VRAM/context, higher (15-30) captures fast motion. Qwen4 reference uses 1.0 |
+| video_timestamp_interval_ms | int | 5000 | Interval between timestamp markers injected into the native video stream. 0 disables timestamps |
+| video_no_soundtrack | bool | True | Use video frames only, ignore the audio soundtrack |
+| mmproj_batch_max_tokens | int | 1024 | Maximum batch size for the multimodal projector (mmproj). Multimodal tasks require more VRAM per token than standard text, so this value is typically lower than n_batch. Reduce if VRAM is insufficient (to 512 or 256) or increase for faster processing if memory allows |
+| image_content_key | string | image_url | Key used for image parts in the chat content array: {'type': KEY, KEY: {...}}. Standard OpenAI-compatible value is 'image_url'. Some handlers expect 'image' instead — set it here if images are ignored. |
+| audio_content_key | string | input_audio | Key used for audio parts in the chat content array. Standard OpenAI-compatible value is 'input_audio'. Change only if your handler uses a different key. |
+| video_content_key | string | video | Key used for native video parts in the chat content array. No OpenAI standard exists; the llama.cpp generic MTMD handler uses 'video' with a file path as the value.  |
 
 ⚡ Speculative Decoding
 
@@ -569,7 +617,10 @@ Speculative decoding accelerates text generation by using a draft model (or stat
 | draft_n_max | int | 2 | Maximum number of draft tokens to generate per step. `Recommended: 2 for MTP`, `7 for DFlash/DSpark`. Higher values increase potential speedup but reduce acceptance rate. Must be ≤ `n_batch - 1`. |
 | draft_p_min | float | 0.0 | Minimum probability threshold to accept a draft token. `0.0` = accept all. For `DFlash/DFlash2`, filters transition probability. For DSpark, filters acceptance confidence. |
 | draft_model_path | string | "" | Path to external draft GGUF model. Required for DFlash (4) and DSpark (5). Leave empty for built-in MTP (3) or N-gram (7/8). The draft model vocabulary and embedding dimensions must match the target model. |
-| draft_n_gpu_layers | int | -1 | **[External model only]** Number of layers to offload for the external draft model. `-1` = all layers on GPU, `0` = CPU only. Only used when `draft_model_path` is specified. |
+| draft_n_gpu_layers | int | -1 | **[External model only]** Number of layers to offload for the external draft model. -1 = 'auto': offload as many layers as fit in VRAM, considering the target model's memory usage (adaptive, safe). -2 = 'all': force-offload every layer to GPU regardless of VRAM pressure (may cause OOM or slowdown on tight memory). 0 = keep all draft layers on CPU. N > 0 = offload exactly N layers. For most cases, -1 is the right choice. Use -2 only if you are sure the draft model fully fits in VRAM and want to eliminate CPU fallback. |
+| draft_n_ubatch | int | 0 | Physical micro-batch of the draft model. `0` = inherit the target `n_ubatch`. Qwen4: 128 works in the reference benchmark |
+| draft_cpu_moe | bool | False | Keep all draft experts on CPU. Qwen4: keep `False` so the MTP experts stay on GPU |
+| draft_n_cpu_moe | int | 0 | Number of draft layers whose experts stay on CPU. `0` = GPU. Qwen4: 0 is recommended |
 | draft_backend_sampling | bool | True | **[External model only]** Use backend vocabulary sampler for draft tokens. Recommended `True` for `DFlash v1` and `DSpark` with large vocabularies. `DFlash2` reads its compact selector output directly and ignores this setting. |
 | ngram_size_n | int | 8 | **[N-gram only]** Size of the n-gram window (N).** Defines how many previous tokens to match when searching for continuations in the generated text history. |
 | ngram_size_m | int | 16 | **[N-gram only]** Maximum length of the draft continuation (M).** How many tokens ahead to propose when a matching n-gram pattern is found. Longer drafts can be faster for highly repetitive output (code, JSON, templates). |
@@ -590,7 +641,6 @@ Speculative decoding accelerates text generation by using a draft model (or stat
 | extract_tts | bool | False | Switch node to TTS (Text-to-Speech) mode. When enabled, the node generates audio from text instead of user_prompt text. Requires mmproj_path and a TTS-compatible model |
 | mmproj_use_gpu | bool | True | Use GPU for mmproj (multimodal projector). Disable for CPU-only inference (slower but works without CUDA) |
 | mmproj_flash_attn | bool | True | Enable Flash Attention for mmproj (multimodal projector). Improves performance on supported GPUs. Disable if you encounter compatibility issues |
-| mmproj_batch_max_tokens | int | 1024 | Maximum batch size for the multimodal projector (mmproj). Multimodal tasks require more VRAM per token than standard text, so this value is typically lower than n_batch. Reduce if VRAM is insufficient (to 512 or 256) or increase for faster processing if memory allows |
 | language | string | "" | Language code for TTS generation (zh, en, de, it, pt, es, ja, ko, fr, ru). Leave empty for auto-detection or model default. Note: model must support the specified language. |
 
 🛠️ Debug, System & Advanced
@@ -600,11 +650,16 @@ Speculative decoding accelerates text generation by using a draft model (or stat
 | verbose | bool | False | Enable verbose logging from llama.cpp. Prints detailed inference info to console |
 | debug | bool | True | Enable timing output for each stage in console. Shows metrics [DEBUG] inference 80.11 tok/sec 1812 tokens: 22.619s; when llama-cpp-python exposes perf counters the same line ends with the native prefill/eval tok/sec |
 | debug_output | bool | False | Print final LLM text output to console | 
+| debug_reasoning | bool | False | Print reasoning length, the `</think>` boundary and reasoning tokens to console |
+| debug_native_log | bool | False | Raise llama.cpp log verbosity for this inference instead of using `verbose = true` |
+| debug_log_filters | string | "" | Comma-separated log filter substrings passed to `llama_cpp._logger.set_log_filters` |
 | raw_output | bool | False | Disable output.strip(). Keeps leading/trailing whitespaces in response | 
 | streaming_mode | bool | False | Enables token streaming to allow interrupting generation via the ComfyUI 'Interrupt' button. Adds a negligible overhead (~1%), but guarantees you can manually stop long responses. Recommended if you often need to cancel generations. Ignore in subprocess mode | 
 | clearing_cache | bool | True | Clear cache to prevent execution freezing during heavy memory activity | 
 | force_gc_start | bool | False | Force garbage collection after memory clearing (when unload_all_models active). Increases time but cleans memory | 
 | force_gc_unload | bool | False | Force garbage collection after deleting LLM model. Prevents memory leake | 
+| batch_limit | int | 10 | Batch dispatch mode only (direct_clean_batch / keep_vram_batch). Number of accumulated results to collect before flushing to Part B. Higher = fewer Part B executions, but more RAM held in the accumulator. Flush also happens on the last queued task regardless of this value. | 
+| interrupt_mode | dropdown | interrupt | Batch dispatch mode only. How intermediate (accumulating) tasks stop downstream execution: • interrupt — raises InterruptProcessingException; jobs show as interrupted in history. • blocking — uses ExecutionBlocker; cleaner history, but requires ComfyUI ExecutionBlocker support. |  
 | script | string | "qwen3vl_run.py" | Name of Python script to execute. Usually don't need to change |
 | extra | string | "" | JSON dict of extra keys passed to backend script. For advanced custom parameters |
 
@@ -640,6 +695,82 @@ add_vision_id with auto mode calculates: True if (num_images != 1 or num_videos 
 pool_size default (4194304 = 4MB) works for most models. If you encounter ggml_new_object: not enough space, increase to 8MB (8388608) or 16MB (16777216).
 
 </details>
+
+# Qwen4 (detailed settings)
+
+Qwen4 support is built on `llama-cpp-python >= 0.4.10` and the day-one Qwen4 multimodal release.
+
+- **main GGUF + mmproj** — text, image, and video chat.
+- **main GGUF + mmproj + external MTP draft** — the same, plus speculative decoding for faster generation.
+
+The PLE (n-gram embedding) table should already live inside the main GGUF file — either in a single-file model or in a sharded one (e.g. -00002-of-00002). You don't need to load it separately.
+
+To set up, pick chat_handler = "qwen4" and point mmproj_path at the BF16 projector file.
+
+## Recommended parameters for Qwen4
+
+| Existing group | Field | Role for Qwen4 | Recommended value |
+|---|---|---|---|
+| 📁 Model & Paths | `model_path` | Model first part (`Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf`) | 
+| 📁 Model & Paths | `mmproj_path` | Vision projector (`mmproj-BF16.gguf`) | 
+| 🗄️ Memory & Context | `n_ctx` | Shared by images, sampled frames, history and reply | 20480 |
+| 🗄️ Memory & Context | `n_batch` | Prompt processing batch | 256 |
+| 🗄️ Memory & Context | `n_ubatch` | Physical micro-batch; the MTP draft inherits it | 128 |
+| 🎲 Sampling & Generation | `max_tokens` | Limits the **whole** reply, reasoning included | 8096 |
+| 🎲 Sampling & Generation | `temperature`, `top_p`, `top_k`, `min_p`, `presence_penalty`, `repetition_penalty` | Thinking Mode | temperature=1.0, top_p=0.95, top_k=20, min_p=0.0, presence_penalty=0.0, repetition_penalty=1.0 |
+| 🎲 Sampling & Generation | `temperature`, `top_p`, `top_k`, `min_p`, `presence_penalty`, `repetition_penalty` | Non-thinking Mode | temperature=0.7, top_p=0.80, top_k=20, min_p=0.0, presence_penalty=1.5, repetition_penalty=1.0 |
+| 🎲 Sampling & Generation | `enable_thinking` | Master switch: `false` forces effort `off` | see below |
+| 💬 Chat | `chat_handler` | Selects the Qwen4 path | `qwen4` |
+| 🖼️ Multimodal | `image_max_tokens` | Image token budget | 384 |
+| 🖼️ Multimodal | `video_fps_target` | Native video sampling rate | 1.0 |
+| ⚡ Speculative | `speculative_enabled`, `speculative_type`, `draft_model_path`, `draft_n_max`, `draft_n_gpu_layers` | External MTP (`3=MTP`, `mtp-Q8_0.gguf`) | speculative_enabled=on / speculative_type=3 / draft_model_path='mtp-Qwen4-35B-A3B-Q4_K.gguf' / draft_n_max=1 / draft_n_gpu_layers=-2 |
+
+## Reasoning effort and how it interacts with `enable_thinking`
+
+The Qwen4 GGUF chat template accepts **four** effort levels: `off`, `low`, `high` (template default) and `xhigh`.
+
+`enable_thinking` (from the Sampling group) and `reasoning_effort` are combined into one consistent pair before rendering, so the template never sees a conflict:
+
+| `enable_thinking` | `reasoning_effort` | Value sent to the template |
+|---|---|---|
+| `false` | anything | `enable_thinking`=`false`, `reasoning_effort` as is |
+| anything | `off` / `none` / `false` / `disabled` | `enable_thinking`=`false`, `reasoning_effort` as is |
+| `true` | `low` / `high` / `xhigh` / custom | `enable_thinking`=`true`, `reasoning_effort` as is |
+
+`reasoning_budget` is a **separate, hard token cap** applied by the engine (`reasoning_budget`), not by the template:
+
+- `-1` — no separate limit (the template effort alone decides how long the model thinks);
+- `0` — start the answer immediately;
+- `N > 0` — stop reasoning after N tokens and continue with the answer.
+
+`max_tokens` still bounds the entire reply, so a large reasoning budget with a small `max_tokens` will simply truncate the answer. `reasoning_budget_message` is inserted before `reasoning_end` when the budget runs out.
+
+`preserve_thinking` controls: with `true`, reasoning from earlier assistant turns is kept when the history is rendered; with `false`, only the turns on and after the last user message keep their reasoning.
+
+## MTP / speculative decoding with Qwen4
+
+Qwen4 external MTP is enabled with `speculative_enabled = true`, `speculative_type = 3=MTP`, `draft_model_path = mtp-Q8_0.gguf`, `draft_n_max = 1` and `draft_n_gpu_layers = -1`. Unlike the generic rule, **speculative decoding is not disabled for media** on the Qwen4 path — the reference image benchmark runs the projector and the MTP draft together.
+
+The draft controls added for Qwen4 are:
+
+- `draft_n_ubatch` — physical micro-batch of the draft; `0` inherits the target `n_ubatch` (128 in the reference);
+- `draft_cpu_moe` / `draft_n_cpu_moe` — keep the draft experts on GPU (both `false` / `0`), which the benchmark shows is faster than moving them to CPU.
+
+## Console debug output
+
+The new debug switches are independent and additive on top of the existing `debug` / `debug_output` / `verbose`:
+
+| Switch | What it prints |
+|---|---|
+| `debug_reasoning` | `[reasoning] chars=... budget=... end_marker=...` plus a short preview |
+| `debug_native_log` | Raises llama.cpp verbosity to DEBUG for the request and restores it afterwards |
+| `debug_log_filters` | Comma-separated substrings forwarded to `llama_cpp._logger.set_log_filters` |
+
+`debug_native_log` is preferred over `verbose = true` because it does not dump the whole GGUF metadata and rendered prompt on every run.
+
+## VRAM note
+
+The upstream Qwen4 benchmarks use a 32 GB RTX 5090. On a 24 GB RTX 3090 the Q8_0 main model + BF16 projector + Q8_0 MTP draft may not fit; In this case, try enabling the `cpu_moe` parameter, allocating a cache using the `moe_cache_size` parameter, and using the main model with Q4_K_M quantization.
 
 ## Configuration Files & Presets
 
@@ -739,6 +870,54 @@ Allows select a user prompt from templates:
 # Models (for example):
 
 <img width="2048" height="448" alt="03522-929995336568847" src="https://github.com/user-attachments/assets/0dc6c148-c049-4fc4-9363-eedb04db2785" />
+
+<details>
+
+<summary>Qwen4-35B-A3B</summary>
+
+- https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF
+
+- https://huggingface.co/OS-Software/Qwen4-35B-A3B-Uncensored-Heretic-v3-GGUF
+
+For 16 GiB use `cpu_moe / moe_cache_size / moe_cache_cpu_share` and model `Q4_K_M`
+
+`speculative_enabled: false` — disabled because, when MoE is enabled, performance is faster without it.
+
+```json
+{
+  "model_path": "I:\\LLM\\qwen\\Qwen4-35B-uncensored\\Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-Q4_K_XL-00001-of-00002.gguf",
+  "mmproj_path": "I:\\LLM\\qwen\\Qwen4-35B-uncensored\\mmproj-Qwen4-35B-A3B-BF16.gguf",
+  "n_ctx": 20480,
+  "n_batch": 256,
+  "n_ubatch": 128,
+  "type_k": 8,
+  "type_v": 8,
+  "load_mode": "0=NONE",
+  "lazy_mode": "2=ON",
+  "max_tokens": 8096,
+  "temperature": 1,
+  "top_p": 0.95,
+  "min_p": 0,
+  "top_k": 20,
+  "repeat_penalty": 1,
+  "cpu_moe": true,
+  "moe_cache_size": 9000,
+  "moe_cache_cpu_share": 0.3,
+  "flash_attn_type": 1,
+  "chat_handler": "qwen4",
+  "enable_thinking": true,
+  "remove_thinking": true,
+  "reasoning_start_in_prompt": true,
+  "reasoning_tokenizer_patch": true,
+  "image_max_tokens": 384,
+  "speculative_enabled": false,
+  "draft_model_path": "I:\\LLM\\qwen\\Qwen4-35B-uncensored\\mtp-Qwen4-35B-A3B-Q4_K.gguf",
+  "draft_n_gpu_layers": -2,
+  "draft_n_ubatch": 128
+}
+```
+
+</details>
 
 <details>
 
@@ -1659,10 +1838,23 @@ To make the model fit:
 1. Use stronger quantization Q8->Q6->Q4->Q3... (But the stronger the quantization, the more the quality of the model may suffer; below Q4 it may already be unacceptable.)
 2. Reduce `n_ctx`, but not too much, otherwise the response may be cut off.
 3. In a larger context enable KV cache quantization `"type_k": 8`, `"type_v": 8`
-4. Use MoE model with expert unloading (n_cpu_moe > 0 or cpu_moe = true and n_gpu_layers=-1). Some experts will be stored in RAM and processed by the CPU. This is a more efficient method than NGL.
+
+4. Use a MoE model with expert offloading (cpu_moe = true and moe_cache_size > 0).
+Instead of pinning experts to the CPU permanently, the model keeps a hot cache of experts in VRAM and streams the rest from RAM on demand. Whenever an expert is missing from the cache, it is computed on the fly and the result is written back into VRAM — so frequently used experts stay resident while rarely used ones are handled off the main path. This is more efficient than the classic NGL / n_cpu_moe approach, because the split is dynamic: experts aren't statically assigned to one side, and VRAM is spent on whichever experts actually get used.
+- cpu_moe = true — unload experts to RAM so the main model's dense layers keep their VRAM.
+- moe_cache_size = 8196 (MiB) — VRAM cache size. Start here and increase until VRAM is nearly full: the more experts fit in the cache, the fewer CPU round-trips you pay. Push it up until you hit an OOM, then back off by one step.
+- moe_cache_cpu_share = 0.0 (0.0–1.0) — fraction of cache misses computed on the CPU rather than the GPU. 0.0 (default) routes every miss to the GPU: fastest compute, but each miss transfers the expert's weights from RAM to VRAM. Raise it to trade compute speed for fewer transfers — useful when RAM→VRAM bandwidth, not raw compute, is the bottleneck. 1.0 computes every miss on the CPU.
+
+<details>
+
+<summary>5. Old n_cpu_moe</summary>
+
+Use MoE model with expert unloading (n_cpu_moe > 0 or cpu_moe = true and n_gpu_layers=-1). Some experts will be stored in RAM and processed by the CPU. This is a more efficient method than NGL.
 - n_cpu_moe = 20 (You need to choose the best number) → put 20 experts on CPU, rest on GPU → All available VRAM is full, higher speed.
-- cpu_moe = true → All experts on CPU → minimal VRAM consumption.
-5. If nothing else is possible use NGL offload (n_gpu_layers > 0). Some layers will be stored in RAM and processed by the CPU.
+
+</details>
+
+6. If nothing else is possible use NGL offload (n_gpu_layers > 0). Some layers will be stored in RAM and processed by the CPU.
 - n_gpu_layers = -1 → try to put ALL layers on GPU (if VRAM allows)
 - n_gpu_layers = 22 (You need to choose the best number) → put 22 layers on GPU, rest on CPU. 
 - n_gpu_layers = 0 → all layers on CPU (slower)

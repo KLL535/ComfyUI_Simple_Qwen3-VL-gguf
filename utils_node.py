@@ -652,3 +652,92 @@ class FixBatchImages:
         canvas[:, pad_h:pad_h + new_h, pad_w:pad_w + new_w, :] = img_resized
         
         return canvas
+
+class VariableCreatorNode:
+    """
+    Универсальный конструктор переменных.
+    Принимает ЛЮБЫЕ данные на вход и плейсхолдер (имя переменной),
+    отдаёт одну строку JSON-style:  "<placeholder>": <value>
+    """
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "placeholder": ("STRING", {"default": "variable"}),
+            },
+            "optional": {
+                "data": ("*", {"forceInput": True}),
+            },
+        }
+
+    RETURN_TYPES = ("STRING",)
+    RETURN_NAMES = ("variable",)
+    FUNCTION = "create_variable"
+    CATEGORY = CATEGORY_NAME
+    DESCRIPTION = (
+        "Creates a JSON-style 'key': value string from any input. "
+        "int -> int, float -> float, bool -> true/false, None -> null, "
+        "str -> quoted string, complex types (dict/list/...) -> null (no raise)."
+    )
+
+    @staticmethod
+    def _escape_str(s: str) -> str:
+        return (
+            s.replace("\\", "\\\\")
+             .replace('"', '\\"')
+             .replace("\n", "\\n")
+             .replace("\r", "\\r")
+             .replace("\t", "\\t")
+        )
+
+    @staticmethod
+    def _normalize_key(placeholder: str) -> str:
+        """
+        '{duration}'  -> 'duration'
+        ' duration '  -> 'duration'
+        ''            -> ''
+        """
+        if placeholder is None:
+            return ""
+        key = placeholder.strip()
+        # снять обрамляющие фигурные скобки, если есть
+        if len(key) >= 2 and key.startswith("{") and key.endswith("}"):
+            key = key[1:-1].strip()
+        return key
+
+    def create_variable(self, placeholder: str = "variable", data=None):
+        key = self._normalize_key(placeholder)
+
+        # Пустой плейсхолдер — нет смысла что-то строить
+        if not key:
+            print("[VariableCreator] Empty placeholder after normalization -> None")
+            return (None,)
+
+        # None на входе
+        if data is None:
+            print(f"[VariableCreator] Input data is None for key '{key}' -> None")
+            return (None,)
+
+        try:
+            if isinstance(data, bool):
+                # bool ДО int — bool является подклассом int!
+                value_str = "true" if data else "false"
+            elif isinstance(data, int):
+                value_str = str(data)
+            elif isinstance(data, float):
+                value_str = repr(data)
+            elif isinstance(data, str):
+                value_str = f'"{self._escape_str(data)}"'
+            else:
+                # dict, list, tuple, set, объекты и т.п.
+                print(
+                    f"[VariableCreator] Unsupported type {type(data).__name__} "
+                    f"for key '{key}' -> None (value={data!r})"
+                )
+                return (None,)
+        except Exception as e:
+            print(f"[VariableCreator] Serialization error for key '{key}': {e!r} -> None")
+            return (None,)
+
+        return (f'"{key}": {value_str}',)
