@@ -13,6 +13,14 @@ In the latest update added a new `keep_vram` mode, which allows you to keep the 
 
 **Nightly (tests)**
 
+- Added new backend Basalt (only for RTX50xx)
+
+<img width="462" height="534" alt="image" src="https://github.com/user-attachments/assets/38152762-568c-4840-a49e-42ea6364dc90" />
+
+<details>
+
+<summary>History</summary>
+
 - New config: "moe_cache_size", "moe_cache_cpu_share", 
 - New config: "batch_limit", "interrupt_mode", "image_content_key", "audio_content_key", "video_content_key".
 - Qwen4 support (`chat_handler: "qwen4"`, requires `llama-cpp-python>=0.4.10`). Use the single GGUF with or sharded GGUF (-00001-of-00002), mmproj projector, and optionally an external MTP draft; The `Thinking & Template Parameters` group controls reasoning effort (`off`/`low`/`high`/`xhigh`, default `high`) and budget; the output node now has a `reasoning` socket. New console debug switches: `debug_reasoning`, `debug_native_log`, `debug_log_filters`.
@@ -44,10 +52,6 @@ The new advanced configurator brings a completely redesigned configuration exper
 <img width="1122" height="590" alt="image" src="https://github.com/user-attachments/assets/c960ccd4-c400-448e-8def-45cbb301a327" />
 
 > 💡 **TIP:** If you need to move preset lists to the top level of the subgraph, use widgets of the LLM Inference node — they work in the classic Comfi-UI way.
-
-<details>
-
-<summary>History</summary>
 
 - Added `words_to_ban` config (logit_bias).
 - Added `📸 Simple Gif Maker` node.
@@ -102,11 +106,104 @@ The new advanced configurator brings a completely redesigned configuration exper
 
 </details>
 
-# Correct installation of llama-cpp-python:
+# Basalt Engine: Installation & Configuration Guide
 
-Qwen3 support hasn't been added to the standard library, `llama-cpp-python`, which is downloaded via `pip install llama-cpp-python` - this didn't work.
-The standard version `llama-cpp-python` hasn't been updated for a long time.
-`llama-cpp-python` 0.3.16 last commit on Aug 15, 2025 and it doesn't support qwen3.
+<details>
+
+<summary> Basalt Engine: Installation & Configuration Guide</summary>
+
+Basalt is a high-performance local inference engine optimized specifically for NVIDIA GPUs with the **Blackwell RTX 50xx architecture (sm_120)**. On supported hardware, it operates significantly faster than llama.cpp.
+
+> ⚠️ **CURRENT LIMITATIONS:**
+*Video input* is not currently supported.
+*Audio input* is not currently supported.
+Requires NVIDIA RTX 50xx (Blackwell) GPUs.
+
+**1. Download and Installation**
+- Go to the official Basalt repository/releases page: https://github.com/jesdga95/basalt
+- Navigate to the **Releases** section and download the latest Windows archive (e.g., `basalt-v0.7.3-windows-x64.zip`).
+- Extract the archive to a permanent location on your drive (e.g., `C:\AI\basalt` or `H:\src\basalt-v0.7.3-windows-x64`).
+Note: The extracted root folder must contain the `bin` (with `basalt.exe`) and `serve` (Python server) subdirectories.
+
+**2. Python Environment & Dependencies**
+Basalt requires a Python environment to run its backend server. You can use the standalone Python embedded with ComfyUI or a separate system Python installation.
+
+**Installing Dependencies:**
+You must install the required packages from the `requirements.txt` file located inside the extracted Basalt folder.
+> 💡 **TIP:** Avoid Downgrading ComfyUI Dependencies
+The Basalt requirements.txt uses strict version pinning (`==`). To prevent accidentally downgrading core ComfyUI libraries to older versions, it is highly recommended to open `requirements.txt` in a text editor and change the `==` operators to `>=` before installing.
+
+**Installation Command:**
+Open your terminal/command prompt and run:
+
+```
+# If using ComfyUI's embedded Python:
+path\to\ComfyUI\python_embeded\python.exe -m pip install -r path\to\basalt\requirements.txt
+
+# If using system Python:
+pip install -r path\to\basalt\requirements.txt
+```
+
+**3. Standalone Testing (Recommended)**
+Before integrating with ComfyUI, it is highly recommended to test the Basalt server independently to ensure your environment, dependencies, and paths are configured correctly.
+Create a file named `test_basalt.bat` in any folder, paste the following code, and adjust the paths to match your system:
+
+```
+@echo off
+chcp 65001 >nul
+
+:: ==========================================
+:: CONFIGURE YOUR PATHS HERE
+:: ==========================================
+set PYTHON_EXE=I:\ComfyUI\python_embeded\python.exe
+set BASALT_DIR=H:\src\basalt-v0.7.3-windows-x64
+set MODEL_PATH=I:\LLM\qwen\Qwen4-35B-A3B-STQ-3.000bpw-16GB.basalt
+set ENGINE_BIN=%BASALT_DIR%\bin\basalt.exe
+:: ==========================================
+
+cd /d "%BASALT_DIR%"
+
+echo Starting Basalt server...
+"%PYTHON_EXE%" -m serve.server ^
+  --model "%MODEL_PATH%" ^
+  --engine-bin "%ENGINE_BIN%" ^
+  --port 8080 ^
+  --kv int8 ^
+  --max-context 8192
+
+pause
+```
+
+**How to test:**
+Run the `.bat` file.
+Wait for the server to initialize and load the model (check the console output).
+Open your browser and navigate to `http://127.0.0.1:8080/`. You should see the Basalt Web UI / Stats page.
+
+After that, join the server http://127.0.0.1:8080/
+
+**4. Integration with ComfyUI Node**
+Once the standalone test is successful, you can use Basalt directly inside ComfyUI.
+
+**No manual server startup required:** The ComfyUI node will automatically launch, manage, and shut down the Basalt server in the background based on your execution mode (`subprocess`, `keep_vram`, etc.).
+  
+**Node Configuration:**
+- *script*: Select `basalt_run.py` from the dropdown.
+- *server_dir*: Specify the path to your main Basalt folder (the one containing bin/ and serve/).
+- *server_python_exe*: (Optional) Specify the path to your Python executable if you are not using ComfyUI's embedded Python. Leave blank to use the default embedded Python.
+- *server_engine_bin*: (Optional) Explicitly point to `basalt.exe` if auto-detection fails.
+
+Refer to the `Configurator Parameters (for Basalt engine)`.
+Refer to the example in the sections `Models` -> `Qwen4-35B-A3B (for Basalt engine)`.
+
+During inference, you can monitor the server's real-time stats and logs by opening `http://127.0.0.1:8080/` in your browser (assuming the default port is used and not changed in the node's Server Options).
+
+</details>
+
+# llama-cpp-python Engine: Build Guide
+
+<details>
+
+<summary>llama-cpp-python Engine: Build Guide</summary>
 
 Check the version number of llama-cpp-python from **JamePeng** you're using:
 - Version 0.3.17 or latest supports qwen3-VL.
@@ -294,13 +391,11 @@ RTX 20-series → 75
 
 </details>
 
-### CUDA Support
+</details>
 
-This project requires CUDA runtime libraries. They can be sourced from:
-- The **CUDA Toolkit**: https://developer.nvidia.com/cuda-downloads *(recommended)*
-- OR an existing **PyTorch** installation 
+# CUDA Support
 
-> 💡 **Tip:** If you use ComfyUI, you likely already have PyTorch. In that case, you probably **don't need to install the CUDA Toolkit separately** — the necessary libraries will be found automatically.
+This project requires CUDA runtime libraries. They can be sourced from **CUDA Toolkit**: https://developer.nvidia.com/cuda-downloads
 
 > 💡 **Tip:** After installing **CUDA Toolkit**, restart your computer.
 
@@ -483,13 +578,14 @@ Possible model configurations that can be passed to the `config_override` input.
 
 <details>
 
-<summary>Configurator Parameters</summary>
+<summary>Configurator Parameters (for llama_cpp_python)</summary>
 
 📁 Model & Paths
 
 | Field | Type | Default | Description |
 |--------|--------|--------|--------|
 | model_preset | dropdown | None | Select from saved model presets. Presets are loaded from `system_prompts_user.json` |
+| script | string | "qwen3vl_run.py" | Name of Python script to execute. Use "qwen3vl_run.py" for llama_cpp_python engine. |
 | model_path | string | "" | Path to GGUF model file. Relative paths are supported. The path is specified relative to `ComfyUI\custom_nodes\ComfyUI_Simple_Qwen3-VL-gguf`. Windows only: Use "Browse Model" button to select from file dialog |
 | mmproj_path | string | "" | Path to multimodal projector file (required for vision models). Windows only: Use "Browse MMProj" button |
 
@@ -587,7 +683,7 @@ Everything related to "thinking" has been moved here.
 
 | Field | Type | Default | Description |
 |--------|--------|--------|--------|
-| force_mmproj | bool | True | Load mmproj even without media inputs. Preserves template for enable_thinking. Uses VRAM unnecessarily if no media |
+| force_mmproj | bool | False | Load mmproj even without media inputs. Preserves template for enable_thinking. Uses VRAM unnecessarily if no media |
 | image_min_tokens | int | 0 | Minimum tokens for image embeddings. 0 = not set. Controls memory allocation |
 | image_max_tokens | int | 0 | Maximum tokens for image embeddings. 0 = not set. Prevents oversized image encodings |
 | max_images | int | 10 | Limit on total incoming images across image/image2/image3 inputs (batch mode can send many) | 
@@ -654,7 +750,7 @@ Speculative decoding accelerates text generation by using a draft model (or stat
 | debug_native_log | bool | False | Raise llama.cpp log verbosity for this inference instead of using `verbose = true` |
 | debug_log_filters | string | "" | Comma-separated log filter substrings passed to `llama_cpp._logger.set_log_filters` |
 | raw_output | bool | False | Disable output.strip(). Keeps leading/trailing whitespaces in response | 
-| streaming_mode | bool | False | Enables token streaming to allow interrupting generation via the ComfyUI 'Interrupt' button. Adds a negligible overhead (~1%), but guarantees you can manually stop long responses. Recommended if you often need to cancel generations. Ignore in subprocess mode | 
+| streaming_mode | bool | True | Enables token streaming. Allows interrupting generation via the ComfyUI 'Interrupt' button. | 
 | clearing_cache | bool | True | Clear cache to prevent execution freezing during heavy memory activity | 
 | force_gc_start | bool | False | Force garbage collection after memory clearing (when unload_all_models active). Increases time but cleans memory | 
 | force_gc_unload | bool | False | Force garbage collection after deleting LLM model. Prevents memory leake | 
@@ -663,40 +759,136 @@ Speculative decoding accelerates text generation by using a draft model (or stat
 | script | string | "qwen3vl_run.py" | Name of Python script to execute. Usually don't need to change |
 | extra | string | "" | JSON dict of extra keys passed to backend script. For advanced custom parameters |
 
-**Notes & Nuances**
+</details>
 
-1. Browse Button Limitation
-The Browse Model and Browse MMProj buttons currently work only on Windows (using native file dialog via ctypes). Linux/macOS users must manually type paths. If there's demand, I can implement GTK/Qt dialogs for other platforms.
+<details>
 
-2. Override Input Behavior
-The config_override input strictly overwrites fields passed through it. This means:
-- Values shown in widgets may differ from actual output if override is used
-- Override has highest priority (applied last)
-- Use override for dynamic/runtime changes, widgets for static defaults
+<summary>Configurator Parameters (for Basalt engine)</summary>
 
-3. Parameter Naming Consistency
-All parameters use canonical names (n_ctx, n_gpu_layers, max_tokens). Old names (ctx, gpu_layers, output_max_tokens) are automatically converted via old_names_patch() for backward compatibility.
+📁 Model & Paths
 
-4. Widget Reordering
-Parameters are rendered in a fixed order matching the Python node's INPUT_TYPES(). However, the underlying architecture supports reordering via **kwargs, so future versions may allow custom layouts without breaking saved workflows.
+| Field | Type | Default | Description |
+|--------|--------|--------|--------|
+| model_preset | dropdown | None | Select from saved model presets. Presets are loaded from `system_prompts_user.json` |
+| script | string | "qwen3vl_run.py" | Name of Python script to execute. Use "basalt_run.py" for Basalt engine. |
+| model_path | string | "" | Path to .basalt model file. Relative paths are supported (relative to custom_nodes dir). |
 
-5. Preset Storage
-Presets are saved to ComfyUI/user/SimpleQwenVL_configs/system_prompts_user.json. The file is created automatically on first use. 
+🗄️ Memory & Context
 
-Prompt presets in **🌐 LLM Prompt Preset** can be organized into folders. Use the **📂 Manage** button to create, rename and delete folders. In the manager, drag a preset onto a folder on the left to move it, hold Alt while dropping to copy it (`Name (copy1)`, `Name (copy2)`…), double-click to open, and right-click for rename/delete. Ctrl/Shift/Ctrl+A select multiple presets; F2, Delete and Enter act on the selection. The right panel has a name/text filter and sorting by name or text length (the mode and direction are remembered). The preview section is editable: **New** creates a preset in the active folder; after editing, **Revert / Save / Save As** (folder picker) become available, along with Ctrl+S / Ctrl+Shift+S; A− / A+ change only the preview font size, and the bar between the two fields resizes them relative to each other. Deleting a non-empty folder offers to move its presets to Root or delete them all; presets whose name is already taken in Root are skipped and reported. A preset in a folder is stored under a path key such as `Style/Photo/Portrait` in the same JSON file; presets at the root keep their original names, so existing workflows remain valid.
+| Field | Type | Default | Description |
+|--------|--------|--------|--------|
+| n_ctx | int | 8192 | CLI: --max-context. Maximum context size. Rule: image_tokens + input_tokens + max_tokens ≤ n_ctx. Increasing this increases VRAM consumption. |
+| n_batch | int | 2048 | CLI: --prefill. Batch size for prompt processing. Lower = less VRAM, higher = faster prompt evaluation. Use 0 to AUTO |
+| basalt_kv | dropdown | fp16 | CLI: --kv. Basalt-specific KV-cache quantization type: int8, fp8, fp16, nvfp4, q4_0, k8v4, k8v5. |
 
-6. Multi-GPU Caveats
-cuda_device parameter may not work correctly in direct_clean and keep_vram modes, as ComfyUI itself may have already initialized CUDA with different settings.
+🎲 Sampling & Generation
+| Field | Type | Default | Description |
+|--------|--------|--------|--------|
+| max_tokens | int | 2048 | CLI: --max-new, Payload: max_tokens. Maximum tokens to generate. Thinking models usually need more (4096+). |
+| temperature | float | 0.7 | Payload: temperature. Sampling temperature. Lower (0.1) = deterministic, Higher (1.5+) = creative. |
+| top_p | float | 0.92 | Payload: top_p. Nucleus sampling cutoff. Model considers tokens whose cumulative probability reaches this value. |
+| min_p | float | 0.05 | Payload: min_p. Minimum probability threshold. Tokens with prob < min_p × top_token_prob are filtered out. |
+| top_k | int | 0 | Payload: top_k. Limit to top-K most likely tokens. 0 = disabled. |
+| repeat_penalty | float | 1.1 | Payload: repetition_penalty. Penalty for repeating tokens. Values >1 discourage repetition loops. |
+| presence_penalty | float | 0.0 | Payload: presence_penalty. Penalty based on token presence. Positive values encourage new topics. |
+| frequency_penalty | float | 0.0 | Payload: frequency_penalty. Penalty based on token frequency. Positive values reduce repetition of common words. |
 
-7. Vision ID Logic
-add_vision_id with auto mode calculates: True if (num_images != 1 or num_videos > 0) else False. This matches Qwen3/Qwen3.5 requirements for multi-image scenarios.
+⚙️ Hardware & Acceleration
 
-8. Memory Pool Sizing
-pool_size default (4194304 = 4MB) works for most models. If you encounter ggml_new_object: not enough space, increase to 8MB (8388608) or 16MB (16777216).
+| Field | Type | Default | Description |
+|--------|--------|--------|--------|
+| cpu_moe | bool | False | CLI: --resident-experts (if True) or --no-pool (if False). Unload ALL MoE experts into RAM to minimize VRAM usage (slower inference). |
+| moe_cache_size | int | 0 | CLI: --resident-budget-gib. Size of the MoE expert cache. Specified in MB in UI, automatically converted to GiB for the CLI flag. |
+| moe_cache_cpu_share | float | 0.0 | CLI: --prefill-cpu-share. The proportion of MoE cache misses computed on the CPU during prompt prefill (0.0–1.0). |
+| n_threads | int | 8 | CLI: --pool-workers. Number of CPU threads for the MoE worker pool. Match physical cores for best performance. |
+| split_mode | dropdown/int | 0-NONE | CLI: --gpu-mode. GPU splitting mode: 0=NONE (single GPU), 1=LAYER (distribute layers), 2=ROW (tensor parallelism). |
+| cuda_device | string | "" | Env: CUDA_VISIBLE_DEVICES, CLI: --gpu. Sets visible GPU indices. Single index (0) or comma-separated (0,1). |
+| tensor_split | list of strings | "" | CLI: --tensor-split. Fractions for GPU split (e.g., 0.7, 0.3). Only active when split_mode = 1=LAYER. |
+| ram_reserve_mib | int | 2048 | CLI: --ram-reserve-mib. Amount of system RAM to leave free. Critical protection against Windows OOM/swapping. |
+| vram_reserve_mib | int | 512 | CLI: --vram-reserve-mib. Amount of VRAM to leave free on the primary GPU for scratch buffers and compute graphs. |
+| stall_seconds | int | 120 | CLI: --stall-seconds. Hang timeout. If the Python server crashes or hangs, the engine will terminate itself to release the GPU. |
+
+💬 Chat, Prompts & Variables
+
+| Field | Type | Default | Description |
+|--------|--------|--------|--------|
+| system_prompt_default | string | "" | Default system prompt for the model. Used when no preset or override is provided | 
+| system_preset_to_user_prompt | bool | False | Move system preset from system prompt role to user prompt role. Useful for models that follow user prompts better | 
+| user_prompt_after_content | bool | True | Insert user_prompt AFTER image/audio/video content. False = insert before |
+| enable_variables | bool | False | Enable substitution of {placeholders} in system and user prompts. Auto-vars: {image_num}, {width}, {height}, etc. |
+
+💭 Thinking & Template Parameters
+
+Everything related to "thinking" has been moved here.
+
+| Field | Type | Default | Description |
+|--------|--------|--------|--------|
+| enable_thinking | bool | False | Payload: enable_thinking. Master on/off switch for the model's reasoning pass. Requires more output tokens.  |
+| reasoning_effort | dropdown | high | Payload: reasoning_effort. Effort level written into the chat template: off, low, high (default), xhigh. |
+| reasoning_effort_custom | string |  | Payload: reasoning_effort. Custom effort string that overrides the dropdown (e.g., medium, adaptive). |
+| reasoning_budget | int | -1 | Payload: reasoning_budget. Hard cap on reasoning tokens. -1 = no separate limit, 0 = start the answer immediately. |
+
+💬 Prompt Template
+
+| Field | Type | Default | Description |
+|--------|--------|--------|--------|
+| stop | list of strings | "" | Payload: stop. Stop sequences. Accepts JSON list ["</s>", "[INST]"] or comma-separated values. Empty = handler default. |
+
+🖼️ Multimodal & Media
+
+| Field | Type | Default | Description |
+|--------|--------|--------|--------|
+| basalt_vision | list | dynamic | CLI: --vision. Basalt vision mode: dynamic (allocates VRAM per request, recommended), static (pre-allocated), none (rejects images, saves VRAM). |
+| max_images | int | 10 | Limit on total incoming images across image/image2/image3 inputs (batch mode can send many) | 
+| image_quality | int | 95 | JPEG quality (1-100) when encoding images to data URIs. Higher = better quality, larger size |
+| image_content_key | string | image_url | Key used for image parts in the chat content array: {'type': KEY, KEY: {...}}. Standard OpenAI-compatible value is 'image_url'. Some handlers expect 'image' instead — set it here if images are ignored. |
+
+⚡ Speculative Decoding
+
+| Field | Type | Default | Description |
+|--------|--------|--------|--------|
+| speculative_enabled | bool | False | Master switch to enable the speculative decoding block in the Basalt CLI. |
+| speculative_type | int | 3=MTP | CLI: --drafter. Algorithm type: 3=MTP (built-in, recommended for Qwen), 4=DFlash, 5=DSpark. (N-gram is handled via separate flags if selected). |
+| draft_n_max | int | 2 | CLI: --spec. Maximum number of draft tokens to generate per step. The verification window is set to draft_n_max + 1. |
+| draft_p_min | float | 0.0 | CLI: --draft-p-min. Minimum probability threshold to accept a draft token. 0.0 = accept all. |
+| draft_model_path | string | "" | CLI: --draft-model. Path to external draft GGUF model. Required for DFlash and DSpark. Leave empty for built-in MTP. |
+
+🛠️ Debug, System & Advanced
+
+| Field | Type | Default | Description |
+|--------|--------|--------|--------|
+| verbose | bool | False | CLI: --verbose. Enables detailed verbose logging from the Basalt engine to the console. |
+| debug | bool | True | CLI: --debug. Enables timing output for each stage of the script and server lifecycle. |
+| debug_output | bool | False | Prints the final LLM text output directly to the console for quick inspection. | 
+| streaming_mode | bool | True | Payload: stream. Enables token streaming. | 
+| clearing_cache | bool | True | Clear cache to prevent execution freezing during heavy memory activity | 
+| force_gc_start | bool | False | Force garbage collection after memory clearing (when unload_all_models active). Increases time but cleans memory | 
+| force_gc_unload | bool | False | Force garbage collection after deleting LLM model. Prevents memory leake | 
+| batch_limit | int | 10 | Batch dispatch mode only (direct_clean_batch / keep_vram_batch). Number of accumulated results to collect before flushing to Part B. Higher = fewer Part B executions, but more RAM held in the accumulator. Flush also happens on the last queued task regardless of this value. | 
+| interrupt_mode | dropdown | interrupt | Batch dispatch mode only. How intermediate (accumulating) tasks stop downstream execution: • interrupt — raises InterruptProcessingException; jobs show as interrupted in history. • blocking — uses ExecutionBlocker; cleaner history, but requires ComfyUI ExecutionBlocker support. |  
+| script | string | "qwen3vl_run.py" | Name of Python script to execute. Usually don't need to change |
+| extra | string | "" | JSON dict of extra keys passed to backend script. For advanced custom parameters |
+
+ 🌐 Server Options
+
+| Field | Type | Default | Description |
+|--------|--------|--------|--------|
+| server_dir | string |  | Path to the Basalt folder (must contain `serve` and `bin` subdirectories). Auto-detects from common paths if empty. |
+| server_python_exe | string |  | Optional explicit path to the Python interpreter used to launch the Basalt server. Empty = uses current sys.executable. |
+| server_engine_bin | string |  | Optional explicit path to basalt.exe. Auto-detects in `<server_dir>/bin/` if empty. |
+| server_host | string | 127.0.0.1 | CLI: --host. Bind host for the Basalt server. 127.0.0.1 = local only, 0.0.0.0 = LAN access. |
+| server_port | string | 8080 | CLI: --port. Port for the Basalt server. 0 = auto-select a free port (changes on every restart). |
+| server_ready_timeout | int | 240 | Seconds to wait for the Basalt server to become ready (model fully loaded) before throwing a timeout error. |
+| server_request_timeout | int | 30 | Timeout in seconds for short HTTP requests (`/v1/models`, `/v1/load`, `/v1/unload`). |
+| server_chat_timeout | int | 1800 | Timeout in seconds for the `/v1/chat/completions` generation request. Long thinking models may need >1800s. |
+| server_unload_strategy | list | kill | Cleanup behavior: kill = `/v1/unload` + terminate server process (full VRAM cleanup), unload = `/v1/unload only`, server stays alive (faster restart). |
+| server_extra_args | string |  | Extra arguments manually appended to the Basalt server launch command. Accepts space-separated string or JSON list. |
 
 </details>
 
-# Qwen4 (detailed settings)
+<details>
+  
+<summary>Qwen4 (detailed settings)</summary>
 
 Qwen4 support is built on `llama-cpp-python >= 0.4.10` and the day-one Qwen4 multimodal release.
 
@@ -771,6 +963,8 @@ The new debug switches are independent and additive on top of the existing `debu
 ## VRAM note
 
 The upstream Qwen4 benchmarks use a 32 GB RTX 5090. On a 24 GB RTX 3090 the Q8_0 main model + BF16 projector + Q8_0 MTP draft may not fit; In this case, try enabling the `cpu_moe` parameter, allocating a cache using the `moe_cache_size` parameter, and using the main model with Q4_K_M quantization.
+
+</details>
 
 ## Configuration Files & Presets
 
@@ -873,7 +1067,40 @@ Allows select a user prompt from templates:
 
 <details>
 
-<summary>Qwen4-35B-A3B</summary>
+<summary>Qwen4-35B-A3B (for Basalt engine)</summary>
+
+For 24+ GB VRAM
+- https://huggingface.co/jesdga/Qwen4-35B-A3B-Basalt/tree/main
+
+For 8 GB, 12 GB, 16 GB VRAM
+- https://huggingface.co/florian862-art/Qwen4-35B-A3B-STQ-Basalt/tree/main
+
+```json
+{
+  "script": "basalt_run.py",
+  "model_path": "I:/LLM/qwen/Qwen4-35B-A3B-STQ-3.000bpw-16GB.basalt",
+  "n_ctx": 20480,
+  "n_batch": 0,
+  "n_ubatch": 128,
+  "basalt_kv": "nvfp4",
+  "max_tokens": 8096,
+  "temperature": 1,
+  "top_p": 0.95,
+  "min_p": 0,
+  "top_k": 20,
+  "repeat_penalty": 1,
+  "cpu_moe": true,
+  "enable_thinking": true,
+  "reasoning_effort": "xhigh",
+  "server_dir": "H:/src/basalt-v0.7.3-windows-x64"
+}
+```
+
+</details>
+
+<details>
+
+<summary>Qwen4-35B-A3B (for llama_cpp_python engine)</summary>
 
 - https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF
 
@@ -1958,3 +2185,4 @@ Maybe it will be useful to someone.
 - https://github.com/JamePeng/llama-cpp-python
 - https://github.com/ggml-org/llama.cpp
 - https://huggingface.co/Qwen
+- https://github.com/jesdga95/basalt

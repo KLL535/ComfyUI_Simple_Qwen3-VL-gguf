@@ -17,6 +17,49 @@ export function setupGroupHeaders(node, options) {
 
     const headerSet = new Set(groupHeaders);
 
+    // Централизованный пересчёт видимости виджетов: единая точка
+    // для двух независимых механизмов — сворачивания групп и фильтра скрипта.
+    node._recomputeWidgetVisibility = () => {
+        for (const w of node.widgets) {
+            if (!w) continue;
+            if (headerSet.has(w.name)) continue;
+            if (w.name === "preset_controls" || w.name === "group_toggle_panel") continue;
+
+            // Скрытие по скрипту с учётом привязки к полю (кнопки Browse и т.п.)
+            let hiddenByScript = !!w._hiddenByScript;
+            if (!hiddenByScript && w._associatedField) {
+                const owner = node.widgets.find(x => x.name === w._associatedField);
+                hiddenByScript = !!owner?._hiddenByScript;
+            }
+
+            const shouldHide = !!w._groupHidden || hiddenByScript;
+            w.hidden = shouldHide;
+
+            // MULTILINE: не трогаем computeSize. У таких виджетов высота
+            // управляется DOM-элементом или node.size (autosize off).
+            // Скрытые LiteGraph сам пропускает в computeSize ноды.
+            if (w.options?.multiline) continue;
+
+            // Обычные виджеты: динамический computeSize через флаги
+            /*if (!w._scriptCSInstalled) {
+                w._scriptCSInstalled = true;
+                const orig = w.computeSize;
+                w._scriptOrigCS = orig;
+                w.computeSize = function(width) {
+                    // Динамическая перепроверка (учитывает _associatedField)
+                    let hide = !!w._groupHidden || !!w._hiddenByScript;
+                    if (!hide && w._associatedField) {
+                        const owner = node.widgets.find(x => x.name === w._associatedField);
+                        hide = !!owner?._hiddenByScript;
+                    }
+                    if (hide) return [0, -4];
+                    if (typeof orig === "function") return orig.call(w, width);
+                    return [width, LiteGraph.NODE_WIDGET_HEIGHT ?? 20];
+                };
+            }*/
+        }
+    };
+
     // Применяем/снимаем координату скрытия для одного виджета.
     // Возвращает true, если изменение прошло, false — если структура не та.
     const applyHiddenCoord = (w, hidden) => {
@@ -71,7 +114,7 @@ export function setupGroupHeaders(node, options) {
 
         for (let i = headerIdx + 1; i < nextHeaderIdx; i++) {
             const w = widgets[i];
-            w.hidden = !visible;
+            w._groupHidden = !visible;   // ← было: w.hidden = !visible
 
             // Ищем input по имени. Если структура inputs другая — пропускаем.
             let input = null;
@@ -83,12 +126,12 @@ export function setupGroupHeaders(node, options) {
                 input = null;
             }
 
-            // Координату трогаем только если input существует — иначе
-            // смысла нет: линии всё равно нет.
             if (input) {
                 applyHiddenCoord(w, !visible);
             }
         }
+        // Пересчитываем всё разом: учитывает и group, и script
+        node._recomputeWidgetVisibility?.();
 
         requestAnimationFrame(() => {
             try {

@@ -18,7 +18,8 @@ const GROUP_HEADERS = [
     "🖼️ Multimodal & Media",
     "⚡ Speculative Decoding",
     "🔢 Embeddings & TTS",
-    "🛠️ Debug, System & Advanced"
+    "🛠️ Debug, System & Advanced",
+    "🌐 Server Options"
 ];
 const HEADER_COLORS = {
     "📁 Model & Paths": "#3b82f6",
@@ -31,23 +32,287 @@ const HEADER_COLORS = {
     "🖼️ Multimodal & Media": "#06b6d4",
     "⚡ Speculative Decoding": "#eab308",
     "🔢 Embeddings & TTS": "#6366f1",
-    "🛠️ Debug, System & Advanced": "#71717a"
+    "🛠️ Debug, System & Advanced": "#71717a",
+    "🌐 Server Options": "#f97316"
 };
 const HEADER_DEFAULT_COLOR = "#3a6ea5";
 
 const GROUP_FIELDS = {
-    "📁 Model & Paths": ["model_path", "mmproj_path"],
-    "🗄️ Memory & Context": ["n_ctx", "n_batch", "n_ubatch", "n_keep", "offload_kqv", "type_k", "type_v", "load_mode", "lazy_mode", "pool_size", "logits_all", "swa_full"],
-    "🎲 Sampling & Generation": ["max_tokens", "temperature", "top_p", "min_p", "top_k", "repeat_penalty", "presence_penalty", "frequency_penalty", "words_to_ban"],
-    "⚙️ Hardware & Acceleration": ["n_gpu_layers", "n_cpu_moe", "cpu_moe", "moe_cache_size", "moe_cache_cpu_share", "n_threads", "flash_attn_type", "split_mode", "main_gpu", "cuda_device", "tensor_split"],
-    "💬 Chat, Prompts & Variables": ["chat_handler", "chat_format", "chat_format_from_gguf", "system_prompt_default", "system_preset_to_user_prompt", "user_prompt_after_content", "enable_variables", "add_vision_id", "add_image_id", "add_frame_id", "add_audio_id"],
-    "💭 Thinking": [ "enable_thinking", "reasoning_effort", "reasoning_effort_custom", "remove_thinking", "preserve_thinking", "force_reasoning", "reasoning_budget", "reasoning_start_in_prompt",  "reasoning_budget_message", "reasoning_start_max_tokens", "reasoning_start", "reasoning_end", "answer_delimiter", "reasoning_tokenizer_patch" ],
-    "📝 Prompt Template": ["raw_mode", "prompt_template", "stop"],
-    "🖼️ Multimodal & Media": ["force_mmproj", "image_min_tokens", "image_max_tokens", "max_images", "max_frames", "max_audios", "audio_sample_rate", "image_quality", "frame_quality", "video_mode", "video_ffmpeg_bin_dir", "video_fps_target", "video_timestamp_interval_ms", "video_no_soundtrack", "mmproj_batch_max_tokens", "image_content_key", "audio_content_key", "video_content_key"],
-    "⚡ Speculative Decoding": ["speculative_enabled", "speculative_type", "draft_n_max", "draft_p_min", "draft_model_path", "draft_n_gpu_layers", "draft_n_ubatch", "draft_cpu_moe", "draft_n_cpu_moe", "draft_backend_sampling", "ngram_size_n", "ngram_size_m", "ngram_min_hits", "ngram_max_entries_per_key", "ctx_checkpoints", "checkpoint_on_device"],
-    "🔢 Embeddings & TTS": ["extract_embedding", "pooling_type", "tokenizer_path", "embedding_scale", "convert_emb_to_cond", "extract_tts", "mmproj_use_gpu", "mmproj_flash_attn", "language"],
-    "🛠️ Debug, System & Advanced": ["verbose", "debug", "debug_output", "debug_reasoning", "debug_native_log", "debug_log_filters", "raw_output", "streaming_mode", "clearing_cache", "force_gc_start", "force_gc_unload", "batch_limit", "interrupt_mode", "script", "extra"]
+    "📁 Model & Paths": [
+        "script", 
+        "model_path", 
+        "mmproj_path"
+    ],
+
+    "🗄️ Memory & Context": [
+        "n_ctx", 
+        "n_batch", 
+        "n_ubatch", 
+        "n_keep", 
+        "offload_kqv", 
+        "type_k", 
+        "type_v", 
+        "basalt_kv", 
+        "load_mode", 
+        "lazy_mode", 
+        "pool_size", 
+        "logits_all", 
+        "swa_full"
+    ],
+
+    "🎲 Sampling & Generation": [
+        "max_tokens", 
+        "temperature", 
+        "top_p", 
+        "min_p", 
+        "top_k", 
+        "repeat_penalty", 
+        "presence_penalty", 
+        "frequency_penalty", 
+        "words_to_ban"
+    ],
+
+    "⚙️ Hardware & Acceleration": [
+        "n_gpu_layers", 
+        "n_cpu_moe", 
+        "cpu_moe", 
+        "moe_cache_size", 
+        "moe_cache_cpu_share", 
+        "n_threads", 
+        "flash_attn_type", 
+        "split_mode", 
+        "main_gpu", 
+        "cuda_device", 
+        "tensor_split",
+        "ram_reserve_mib",
+        "vram_reserve_mib",
+        "stall_seconds"
+    ],
+
+    "💬 Chat, Prompts & Variables": [
+        "chat_handler", 
+        //"chat_format", 
+        "system_prompt_default", 
+        "system_preset_to_user_prompt", 
+        "user_prompt_after_content", 
+        "enable_variables", 
+        "add_vision_id", 
+        "add_image_id", 
+        "add_frame_id", 
+        "add_audio_id"
+    ],
+    
+    "💭 Thinking": [ 
+        "enable_thinking", 
+        "reasoning_effort", 
+        "reasoning_effort_custom", 
+        "remove_thinking", 
+        "preserve_thinking", 
+        "force_reasoning", 
+        "reasoning_budget", 
+        "reasoning_start_in_prompt",  
+        "reasoning_budget_message", 
+        "reasoning_start_max_tokens", 
+        "reasoning_start", 
+        "reasoning_end", 
+        "answer_delimiter", 
+        "reasoning_tokenizer_patch" 
+    ],
+    
+    "📝 Prompt Template": [
+        "raw_mode", 
+        "prompt_template", 
+        "stop"
+    ],
+    
+    "🖼️ Multimodal & Media": [
+        "force_mmproj", 
+        "basalt_vision",
+        "image_min_tokens", 
+        "image_max_tokens", 
+        "max_images", 
+        "max_frames", 
+        "max_audios", 
+        "audio_sample_rate", 
+        "image_quality", 
+        "frame_quality", 
+        "video_mode", 
+        "video_ffmpeg_bin_dir", 
+        "video_fps_target", 
+        "video_timestamp_interval_ms", 
+        "video_no_soundtrack", 
+        "mmproj_batch_max_tokens", 
+        "image_content_key", 
+        "audio_content_key", 
+        "video_content_key"
+    ],
+    
+    "⚡ Speculative Decoding": [
+        "speculative_enabled", 
+        "speculative_type", 
+        "draft_n_max", 
+        "draft_p_min", 
+        "draft_model_path", 
+        "draft_n_gpu_layers", 
+        "draft_n_ubatch", 
+        "draft_cpu_moe", 
+        "draft_n_cpu_moe", 
+        "draft_backend_sampling", 
+        "ngram_size_n", 
+        "ngram_size_m", 
+        "ngram_min_hits", 
+        "ngram_max_entries_per_key", 
+        "ctx_checkpoints", 
+        "checkpoint_on_device"
+    ],
+    
+    "🔢 Embeddings & TTS": [
+        "extract_embedding", 
+        "pooling_type", 
+        "tokenizer_path", 
+        "embedding_scale", 
+        "convert_emb_to_cond", 
+        "extract_tts", 
+        "mmproj_use_gpu", 
+        "mmproj_flash_attn", 
+        "language"
+    ],
+    
+    "🛠️ Debug, System & Advanced": [
+        "verbose", 
+        "debug", 
+        "debug_output", 
+        "debug_reasoning", 
+        "debug_native_log", 
+        "debug_log_filters", 
+        "raw_output", 
+        "streaming_mode", 
+        "clearing_cache", 
+        "force_gc_start", 
+        "force_gc_unload", 
+        "batch_limit", 
+        "interrupt_mode", 
+        "extra"
+    ],
+    
+    "🌐 Server Options": [
+        "server_dir",
+        "server_python_exe",
+        "server_engine_bin",
+        "server_host",
+        "server_port",
+        "server_ready_timeout",
+        "server_request_timeout",
+        "server_chat_timeout",
+        "server_unload_strategy",
+        "server_extra_args"
+    ]
 };
+
+// =========================================================================
+// Активные виджеты по выбранному скрипту.
+// Всё, что НЕ перечислено в списке, скрывается через computeSize → [0,-4].
+// =========================================================================
+
+// qwen3vl_run.py (llama-cpp-python)
+// Включает всё из конфига, КРОМЕ полей "Basalt only" и группы "Server Options"
+const ACTIVE_FOR_LLAMA = [
+    // 📁 Model & Paths
+    "script", "model_path", "mmproj_path",
+    
+    // 🗄️ Memory & Context
+    "n_ctx", "n_batch", "n_ubatch", "n_keep", "offload_kqv",
+    "type_k", "type_v", "load_mode", "lazy_mode", "pool_size", "logits_all", "swa_full",
+    
+    // 🎲 Sampling & Generation
+    "max_tokens", "temperature", "top_p", "min_p", "top_k",
+    "repeat_penalty", "presence_penalty", "frequency_penalty", "words_to_ban",
+    
+    // ⚙️ Hardware & Acceleration
+    "n_gpu_layers", "n_cpu_moe", "cpu_moe", "moe_cache_size", "moe_cache_cpu_share",
+    "n_threads", "flash_attn_type", "split_mode", "main_gpu", "cuda_device", "tensor_split",
+    
+    // 💬 Chat, Prompts & Variables
+    "chat_handler", "system_prompt_default", "system_preset_to_user_prompt",
+    "user_prompt_after_content", "enable_variables", 
+    "add_vision_id", "add_image_id", "add_frame_id", "add_audio_id",
+    
+    // 💭 Thinking
+    "enable_thinking", "reasoning_effort", "reasoning_effort_custom", "remove_thinking",
+    "preserve_thinking", "force_reasoning", "reasoning_budget", "reasoning_start_in_prompt",
+    "reasoning_budget_message", "reasoning_start_max_tokens", 
+    "reasoning_start", "reasoning_end", "answer_delimiter", "reasoning_tokenizer_patch",
+    
+    // 📝 Prompt Template
+    "raw_mode", "prompt_template", "stop",
+    
+    // 🖼️ Multimodal & Media
+    "force_mmproj", "image_min_tokens", "image_max_tokens", "max_images", "max_frames",
+    "max_audios", "audio_sample_rate", "image_quality", "frame_quality", "video_mode",
+    "video_ffmpeg_bin_dir", "video_fps_target", "video_timestamp_interval_ms",
+    "video_no_soundtrack", "mmproj_batch_max_tokens", 
+    "image_content_key", "audio_content_key", "video_content_key",
+    
+    // ⚡ Speculative Decoding
+    "speculative_enabled", "speculative_type", "draft_n_max", "draft_p_min",
+    "draft_model_path", "draft_n_gpu_layers", "draft_n_ubatch", "draft_cpu_moe",
+    "draft_n_cpu_moe", "draft_backend_sampling", "ngram_size_n", "ngram_size_m",
+    "ngram_min_hits", "ngram_max_entries_per_key", "ctx_checkpoints", "checkpoint_on_device",
+    
+    // 🔢 Embeddings & TTS
+    "extract_embedding", "pooling_type", "tokenizer_path", "embedding_scale",
+    "convert_emb_to_cond", "extract_tts", "mmproj_use_gpu", "mmproj_flash_attn", "language",
+    
+    // 🛠️ Debug, System & Advanced 
+    "verbose", "debug", "debug_output", "debug_reasoning", "debug_native_log",
+    "debug_log_filters", "raw_output", "streaming_mode", "clearing_cache",
+    "force_gc_start", "force_gc_unload", "batch_limit", "interrupt_mode", "extra"
+];
+
+// basalt_run.py
+// Включает базовые нужные поля + все поля с пометкой "Basalt only" + всю группу Server Options
+const ACTIVE_FOR_BASALT = [
+    // 📁 Model & Paths
+    "script", "model_path",
+
+    // 🗄️ Memory & Context 
+    "n_ctx", "n_batch", "basalt_kv",
+
+    // 🎲 Sampling & Generation 
+    "max_tokens", "temperature", "top_p", "min_p", "top_k",
+    "repeat_penalty", "presence_penalty", "frequency_penalty",
+
+    // ⚙️ Hardware & Acceleration 
+    "cpu_moe", "moe_cache_size", "moe_cache_cpu_share",
+    "n_threads", "split_mode", "cuda_device", "tensor_split", 
+    "ram_reserve_mib", "vram_reserve_mib", "stall_seconds",
+
+    // 💬 Chat, Prompts & Variables
+    "system_prompt_default", "system_preset_to_user_prompt", "user_prompt_after_content",
+    "enable_variables",
+
+    // 💭 Thinking
+    "enable_thinking", "reasoning_effort", "reasoning_effort_custom", "reasoning_budget",
+
+    // 📝 Prompt Template
+    "stop",
+
+    // 🖼️ Multimodal & Media
+    "basalt_vision", "max_images", "image_quality", "image_content_key", 
+
+    // ⚡ Speculative Decoding 
+    "speculative_enabled", "speculative_type", "draft_n_max", "draft_p_min", "draft_model_path",
+
+    // 🛠️ Debug, System & Advanced
+    "verbose", "debug", "debug_output", "streaming_mode", 
+    "force_gc_start", "force_gc_unload", "batch_limit", "interrupt_mode", "extra",
+
+    // 🌐 Server Options
+    "server_dir", "server_python_exe", "server_engine_bin", 
+    "server_host", "server_port", "server_ready_timeout", 
+    "server_request_timeout", "server_chat_timeout", "server_unload_strategy", "server_extra_args"
+];
+
 const GROUP_BUTTONS = [
     { icon: "📁", name: "📁 Model & Paths", title: "Model & Paths" },
     { icon: "🗄️", name: "🗄️ Memory & Context", title: "Memory & Context" },
@@ -60,6 +325,7 @@ const GROUP_BUTTONS = [
     { icon: "⚡", name: "⚡ Speculative Decoding", title: "Speculative Decoding" },
     { icon: "🔢", name: "🔢 Embeddings & TTS", title: "Embeddings & TTS" },
     { icon: "🛠️", name: "🛠️ Debug, System & Advanced", title: "Debug, System & Advanced" },
+    { icon: "🌐", name: "🌐 Server Options", title: "Server Options" }
 ];
 
 const GGML_REVERSE = {
@@ -128,6 +394,7 @@ app.registerExtension({
                     }
                 });
                 browseModelBtn.skipSerialize = true;
+                browseModelBtn._associatedField = "model_path";
                 insertWidgetsAfter(this, modelPathWidget, [browseModelBtn]);
             }
 
@@ -141,6 +408,7 @@ app.registerExtension({
                     }
                 });
                 browseMmprojBtn.skipSerialize = true;
+                browseMmprojBtn._associatedField = "mmproj_path";
                 insertWidgetsAfter(this, mmprojPathWidget, [browseMmprojBtn]);
             }
 
@@ -154,6 +422,7 @@ app.registerExtension({
                     }
                 });
                 draftmodelBtn.skipSerialize = true;
+                draftmodelBtn._associatedField = "draft_model_path";
                 insertWidgetsAfter(this, draftmodelPathWidget, [draftmodelBtn]);
             }
 
@@ -164,6 +433,16 @@ app.registerExtension({
                 headerDefaultColor: HEADER_DEFAULT_COLOR,
                 resizeOnToggle: true,
             });
+
+            // Фильтрация виджетов по выбранному скрипту
+            const scriptWidget = this.widgets.find(w => w.name === "script");
+            if (scriptWidget) {
+                const origScriptCb = scriptWidget.callback;
+                scriptWidget.callback = (value) => {
+                    origScriptCb?.call(scriptWidget, value);
+                    applyScriptFilter(this, value);
+                };
+            }
 
             // Панель управления пресетами
             if (presetCombo) {
@@ -232,6 +511,10 @@ app.registerExtension({
                 const newSize = this.computeSize();
                 this.setSize([this.size[0], newSize[1]]);
                 this.setDirtyCanvas(true, true);
+
+                // Применить фильтр виджетов по выбранному скрипту (после первичного рендера)
+                const sw = this.widgets.find(w => w.name === "script");
+                if (sw) applyScriptFilter(this, sw.value);
             });
 
             return ret;
@@ -317,6 +600,56 @@ function insertWidgetsAfter(node, target, widgets) {
     node.widgets.splice(idx + 1, 0, ...widgets);
 }
 
+function applyScriptFilter(node, scriptName) {
+    // Набор активных имён для выбранного скрипта
+    const activeSet = new Set(
+        scriptName === "basalt_run.py" ? ACTIVE_FOR_BASALT : ACTIVE_FOR_LLAMA
+    );
+
+    // Собираем все именованные поля (из GROUP_FIELDS)
+    const allFields = new Set();
+    for (const fields of Object.values(GROUP_FIELDS)) {
+        for (const f of fields) allFields.add(f);
+    }
+
+    // Проставляем флаг — сами hidden/computeSize пересчитает унификатор
+    for (const fieldName of allFields) {
+        const w = node.widgets.find(wid => wid.name === fieldName);
+        if (!w) continue;
+        w._hiddenByScript = !activeSet.has(fieldName);
+    }
+
+    // Единый пересчёт (вместе с _groupHidden)
+    if (typeof node._recomputeWidgetVisibility === "function") {
+        node._recomputeWidgetVisibility();
+    } else {
+        // Fallback, если group_widgets не установил унификатор
+        for (const fieldName of allFields) {
+            const w = node.widgets.find(wid => wid.name === fieldName);
+            if (!w) continue;
+            const hide = !!w._hiddenByScript;
+            if (hide) {
+                if (w._origComputeSize === undefined) {
+                    w._origComputeSize = w.computeSize;
+                }
+                w.computeSize = () => [0, -4];
+            } else if (w._origComputeSize !== undefined) {
+                w.computeSize = w._origComputeSize;
+                delete w._origComputeSize;
+            }
+            w.hidden = hide;
+        }
+    }
+
+    if (typeof node.computeSize === "function" && typeof node.setSize === "function") {
+        requestAnimationFrame(() => {
+            const newSize = node.computeSize();
+            node.setSize([node.size[0], newSize[1]]);
+            node.setDirtyCanvas(true, true);
+        });
+    }
+}
+
 // =========================================================================
 // applyPreset
 // =========================================================================
@@ -386,6 +719,10 @@ function applyPreset(node, cfg, updateBaseline = true) {
     }
 
     if (node._updateSaveButtonStyle) node._updateSaveButtonStyle();
+
+    const sw = node.widgets.find(w => w.name === "script");
+    if (sw) applyScriptFilter(node, sw.value);
+
     requestAnimationFrame(() => {
         const newSize = node.computeSize();
         node.setSize([node.size[0], newSize[1]]);

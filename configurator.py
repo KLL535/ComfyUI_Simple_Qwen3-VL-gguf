@@ -55,6 +55,7 @@ _ADVANCED_DEFAULTS = {
     "reasoning_start_max_tokens": 32,
     "remove_thinking": False,
     "answer_delimiter": "",
+    "reasoning_tokenizer_patch": True,
     "force_reasoning": False,
     # gpu / offload / multi-gpu
     "n_gpu_layers": -1,
@@ -147,6 +148,23 @@ _ADVANCED_DEFAULTS = {
     "batch_limit": 10,
     "interrupt_mode": "interrupt",
     "script": "qwen3vl_run.py",
+
+    "server_dir": "",
+    "server_python_exe": "",
+    "server_engine_bin": "",
+    "server_host": "127.0.0.1",
+    "server_port": 8080,
+    "basalt_kv": "fp16",
+    "basalt_vision": "dynamic",
+    "server_ready_timeout": 240,
+    "server_request_timeout": 30,
+    "server_chat_timeout": 1800,
+    "server_extra_args": "",
+    "server_unload_strategy": "kill",
+
+    "ram_reserve_mib": 2048,
+    "vram_reserve_mib": 512,
+    "stall_seconds": 120,
 }
 
 GGML_TYPES = {
@@ -344,6 +362,12 @@ class Qwen3VL_AdvancedConfig:
                     "default": True,
                     "tooltip": "Show/hide group: model and projector paths.",
                 }),
+                "script": (["qwen3vl_run.py", "basalt_run.py"], {
+                    "default": "qwen3vl_run.py",
+                    "tooltip": "Backend script for inference.\n"
+                               "• qwen3vl_run.py — llama-cpp-python - more versatile\n"
+                               "• basalt_run.py  — Basalt server (only for RTX50x) - more faster",
+                }),
                 "model_path": ("STRING", {
                     "default": "",
                     "placeholder": "models/Qwen3-VL.gguf",
@@ -370,14 +394,14 @@ class Qwen3VL_AdvancedConfig:
                 }),
                 "n_batch": ("INT", {
                     "default": 2048,
-                    "min": 32,
+                    "min": 0,
                     "max": 65536,
                     "step": 32,
-                    "tooltip": "Batch size for prompt processing. Lower = less VRAM, higher = faster. Qwen4: 256.",
+                    "tooltip": "Batch size for prompt processing. Lower = less VRAM, higher = faster. Qwen4: 256. For basalt it is --prefill parameter and 0 = auto",
                 }),
                 "n_ubatch": ("INT", {
                     "default": 512,
-                    "min": 32,
+                    "min": 0,
                     "max": 65536,
                     "step": 32,
                     "tooltip": "Micro-batch size for advanced memory management. Qwen4: 128 (the external MTP draft inherits it).",
@@ -400,6 +424,10 @@ class Qwen3VL_AdvancedConfig:
                 "type_v": (list(GGML_TYPES.keys()), {
                     "default": "1=F16",
                     "tooltip": "KV-cache quantization type for V. Some variants may not work.",
+                }),
+                "basalt_kv": (["int8", "fp8", "fp16", "nvfp4", "q4_0", "k8v4", "k8v5"], {
+                    "default": "fp16",
+                    "tooltip": "Basalt only. KV-cache quantization type. Passed as --kv to the Basalt server.",
                 }),
                 "load_mode": (list(LOAD_MODES.keys()), {
                     "default": "-1=AUTO",
@@ -567,6 +595,18 @@ class Qwen3VL_AdvancedConfig:
                     "placeholder": "[0.7, 0.3] (empty = auto)",
                     "tooltip": "Fractions of the model to offload to each GPU (split_mode=LAYER).",
                 }),
+                "ram_reserve_mib": ("INT", {
+                    "default": 2048, "min": 0, "max": 32768, "step": 256,
+                    "tooltip": "Basalt only. How much RAM to leave for Windows. Protection against swapping and OS freezing. "
+                }),
+                "vram_reserve_mib": ("INT", {
+                    "default": 512, "min": 0, "max": 8192, "step": 128,
+                    "tooltip": "Basalt only. How much VRAM should be left free on the primary GPU for scratch buffers and graphs?"
+                }),
+                "stall_seconds": ("INT", {
+                    "default": 120, "min": 0, "max": 600, "step": 10,
+                    "tooltip": "Basalt only. Hang timeout. If the Python server crashes, the engine will terminate itself and release the GPU."
+                }),
 
                 # ==================================================
                 # GROUP 5: CHAT FORMAT
@@ -579,10 +619,10 @@ class Qwen3VL_AdvancedConfig:
                     "default": "none",
                     "tooltip": "Chat handler for multimodal models. Qwen4: select 'qwen4' — the GGUF template and mmproj are used directly (no extra projector path on the handler).",
                 }),
-                "chat_format": (CHAT_FORMATS, {
-                    "default": "none",
-                    "tooltip": "Chat format for text-only models.",
-                }),
+                #"chat_format": (CHAT_FORMATS, {
+                #    "default": "none",
+                #    "tooltip": "Chat format for text-only models.",
+                #}),
                 "system_prompt_default": ("STRING", {
                     "multiline": False,
                     "default": "",
@@ -621,7 +661,7 @@ class Qwen3VL_AdvancedConfig:
                 }),
 
                 # ==================================================
-                # GROUP 5b: Thinking & Template Parameters
+                # GROUP 6: Thinking & Template Parameters
                 # ==================================================
                 "💭 Thinking": ("BOOLEAN", {
                     "default": False,
@@ -711,7 +751,7 @@ class Qwen3VL_AdvancedConfig:
                 }),
 
                 # ==================================================
-                # GROUP 6: PROMPT TEMPLATE
+                # GROUP 7: PROMPT TEMPLATE
                 # ==================================================
                 "📝 Prompt Template": ("BOOLEAN", {
                     "default": False,
@@ -733,7 +773,7 @@ class Qwen3VL_AdvancedConfig:
                 }),
 
                 # ==================================================
-                # GROUP 7: MULTIMODAL / MEDIA
+                # GROUP 8: MULTIMODAL / MEDIA
                 # ==================================================
                 "🖼️ Multimodal & Media": ("BOOLEAN", {
                     "default": False,
@@ -742,6 +782,13 @@ class Qwen3VL_AdvancedConfig:
                 "force_mmproj": ("BOOLEAN", {
                     "default": False,
                     "tooltip": "Load mmproj even without media inputs. For backward compatibility.",
+                }),
+                "basalt_vision": (["dynamic", "static", "none"], {
+                    "default": "dynamic",
+                    "tooltip": "Basalt only. Vision mode (--vision flag):\n"
+                               "• dynamic — GPU memory for image embeddings allocated per request (recommended for Qwen4)\n"
+                               "• static  — pre-allocated GPU memory for vision\n"
+                               "• none    — no image input (saves VRAM, images will be rejected with HTTP 400)",
                 }),
                 "image_min_tokens": ("INT", {
                     "default": 0,
@@ -857,7 +904,7 @@ class Qwen3VL_AdvancedConfig:
                 }),
 
                 # ==================================================
-                # GROUP 8: SPECULATIVE DECODING
+                # GROUP 9: SPECULATIVE DECODING
                 # ==================================================
                 "⚡ Speculative Decoding": ("BOOLEAN", {
                     "default": False,
@@ -969,7 +1016,7 @@ class Qwen3VL_AdvancedConfig:
                 }),
 
                 # ==================================================
-                # GROUP 9: EMBEDDINGS
+                # GROUP 10: EMBEDDINGS
                 # ==================================================
                 "🔢 Embeddings & TTS": ("BOOLEAN", {
                     "default": False,
@@ -1020,7 +1067,7 @@ class Qwen3VL_AdvancedConfig:
                     "tooltip": "Language code for TTS generation (zh, en, de, it, pt, es, ja, ko, fr, ru). Leave empty for auto-detection or model default. Note: model must support the specified language.",
                 }),
                 # ==================================================
-                # GROUP 10: DEBUG / SYSTEM
+                # GROUP 11: DEBUG / SYSTEM
                 # ==================================================
                 "🛠️ Debug, System & Advanced": ("BOOLEAN", {
                     "default": False,
@@ -1088,14 +1135,81 @@ class Qwen3VL_AdvancedConfig:
                                "• interrupt — raises InterruptProcessingException; jobs show as interrupted in history.\n"
                                "• blocking — uses ExecutionBlocker; cleaner history, but requires ComfyUI ExecutionBlocker support.",
                 }),
-                "script": ("STRING", {
-                    "default": "qwen3vl_run.py",
-                    "tooltip": "Name of the Python script to execute.",
-                }),
                 "extra": ("STRING", {
                     "multiline": False,
                     "default": "",
                     "tooltip": "JSON dict of extra keys passed to the backend script.",
+                }),
+                # ==================================================
+                # GROUP 12: SERVER OPTIONS Для llama-cpp-скрипта игнорируются.
+                # ==================================================
+                "🌐 Server Options": ("BOOLEAN", {
+                    "default": False,
+                    "tooltip": "Show/hide group: basalt server options.",
+                }),
+                "server_dir": ("STRING", {
+                    "default": "",
+                    "tooltip": "Basalt folder (contains serve/ and bin/). "
+                               "Empty = auto-detect from custom_nodes/basalt, C:/AI/basalt, C:/basalt.",
+                }),
+                "server_python_exe": ("STRING", {
+                    "default": "",
+                    "tooltip": "Python interpreter to launch the Basalt server. "
+                               "Empty = use the current interpreter (sys.executable).",
+                }),
+                "server_engine_bin": ("STRING", {
+                    "default": "",
+                    "tooltip": "Optional explicit path to basalt.exe (or basalt on Linux).\n"
+                               "Empty = auto-detect <basalt_dir>/bin/basalt.exe.",
+                }),
+                "server_host": ("STRING", {
+                    "default": "127.0.0.1",
+                    "tooltip": "Bind host for the Basalt server.\n"
+                               "• 127.0.0.1 — local only\n"
+                               "• 0.0.0.0 — LAN access (web UI at http://<LAN-IP>:<port>/)",
+                }),
+                "server_port": ("INT", {
+                    "default": 8080,
+                    "min": 0,
+                    "max": 65535,
+                    "step": 1,
+                    "tooltip": "Port for the Basalt server.\n"
+                               "• 0 — auto-select a free port (changes on every restart)\n"
+                               "• fixed (e.g. 8080) — stable URL for web UI / OpenAI API",
+                }),
+                "server_ready_timeout": ("INT", {
+                    "default": 240,
+                    "min": 30,
+                    "max": 3600,
+                    "step": 10,
+                    "tooltip": "Seconds to wait for the Basalt server to become ready (model loaded).",
+                }),
+                "server_request_timeout": ("INT", {
+                    "default": 30,
+                    "min": 1,
+                    "max": 600,
+                    "step": 1,
+                    "tooltip": "Timeout for short HTTP requests (/v1/models, /v1/load, /v1/unload), seconds.",
+                }),
+                "server_chat_timeout": ("INT", {
+                    "default": 1800,
+                    "min": 60,
+                    "max": 7200,
+                    "step": 60,
+                    "tooltip": "Timeout for /v1/chat/completions generation, seconds.\n"
+                               "Long thinking models may need >1800s on weak GPUs.",
+                }),
+                "server_unload_strategy": (["kill", "unload"], {
+                    "default": "kill",
+                    "tooltip": "Clean-mode unload behavior (unload_after_infer / direct_clean_batch):\n"
+                               "• kill   — /v1/unload + terminate server (full VRAM cleanup, ~13s restart)\n"
+                               "• unload — /v1/unload only, server stays alive (saves ~4.4s per cycle,\n"
+                               "  but CUDA context + elastic KV may keep some VRAM reserved)",
+                }),
+                "server_extra_args": ("STRING", {
+                    "default": "",
+                    "tooltip": "Extra arguments for the Basalt server.\n"
+                               "String (space-separated) or JSON list: [\"--arg1\", \"val\", \"--arg2\"].",
                 }),
             },
             "optional": {
@@ -1198,7 +1312,7 @@ class Qwen3VL_AdvancedConfig:
 
             # chat format
             "chat_handler": g("chat_handler", "none"),
-            "chat_format": g("chat_format", "none"),
+            #"chat_format": g("chat_format", "none"),
             "enable_thinking": g("enable_thinking", False),
             "reasoning_effort": g("reasoning_effort", "high"),
             "reasoning_effort_custom": g("reasoning_effort_custom", ""),
@@ -1211,6 +1325,7 @@ class Qwen3VL_AdvancedConfig:
             "reasoning_start_max_tokens": g("reasoning_start_max_tokens", 32),
             "remove_thinking": g("remove_thinking", False),
             "answer_delimiter": g("answer_delimiter", ""),
+            "reasoning_tokenizer_patch": g("reasoning_tokenizer_patch", True),
             "force_reasoning": g("force_reasoning", False),
             "system_prompt_default": g("system_prompt_default", ""),
             "system_preset_to_user_prompt": g("system_preset_to_user_prompt", False),
@@ -1223,7 +1338,7 @@ class Qwen3VL_AdvancedConfig:
             "stop": g("stop", ""),
 
             # multimodal / media
-            "force_mmproj": g("force_mmproj", True),
+            "force_mmproj": g("force_mmproj", False),
             "image_min_tokens": g("image_min_tokens", 0),
             "image_max_tokens": g("image_max_tokens", 0),
             "max_images": g("max_images", 10),
@@ -1295,6 +1410,24 @@ class Qwen3VL_AdvancedConfig:
             "interrupt_mode": g("interrupt_mode", "interrupt"),
 
             "script": g("script", "qwen3vl_run.py") or "qwen3vl_run.py",
+
+            "server_dir": g("server_dir", ""),
+            "server_engine_bin": g("server_engine_bin", ""),
+            "server_python_exe": g("server_python_exe", ""),
+            "server_host": g("server_host", "127.0.0.1"),
+            "server_port": g("server_port", 8080),
+            "basalt_kv": g("basalt_kv", "fp16"),
+            "basalt_vision": g("basalt_vision", "dynamic"),
+            "server_ready_timeout": g("server_ready_timeout", 240),
+            "server_request_timeout": g("server_request_timeout", 30),
+            "server_chat_timeout": g("server_chat_timeout", 1800),
+            "server_extra_args": g("server_extra_args", ""),
+            "server_unload_strategy": g("server_unload_strategy", "kill"),
+
+            "ram_reserve_mib": g("ram_reserve_mib", 2048),
+            "vram_reserve_mib": g("vram_reserve_mib", 512),
+            "stall_seconds": g("stall_seconds", 120),
+
         }
 
         # --------------------------------------------------------------
@@ -2078,7 +2211,7 @@ class Qwen3VL_ModelConfig:
                 }),
                 "n_ubatch": ("INT", {
                     "default": 512, "min": 32, "max": 8192, "step": 32,
-                    "tooltip": "Micro-batch size for advanced memory management"
+                    "tooltip": "Micro-batch size for advanced memory management."
                 }),
                 "n_gpu_layers": ("INT", {
                     "default": -1, "min": -1, "max": 256, "step": 1,

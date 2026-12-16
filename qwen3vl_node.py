@@ -47,6 +47,7 @@ if current_dir not in sys.path:
     sys.path.insert(0, current_dir)
 from debug_print import _debug_print
 import qwen3vl_run
+import basalt_run
 
 _current_module = None
 
@@ -890,6 +891,8 @@ def run_inference_pipeline(script_name, config, mode="subprocess", gccollect = F
         else:
             if script_name == "qwen3vl_run.py":
                 module = qwen3vl_run
+            elif script_name == "basalt_run.py":
+                module = basalt_run
             else:
                 return f"[ERROR] Direct execution not supported for script '{script_name}'", None, None, ""
 

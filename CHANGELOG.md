@@ -1,5 +1,7 @@
 # Nightly
 
+- Added new backend Basalt (only for RTX50xx)
+
 ## Memory loading (2026-12-09)
 - Replace the deprecated `use_mmap`/`use_mlock` configurator toggles with `load_mode` (`-1=AUTO`, `1=MMAP`, `0=NONE`, `3=MMAP_MLOCK`, `2=MLOCK`, `4=DIRECT_IO`) and `lazy_mode` (`1=AUTO`, `2=ON`, `0=OFF`) dropdowns in the Memory & Context group. llama-cpp-python ≥0.4.x ignores the legacy flags, so the new settings actually take effect (large per-layer embedding tables are read from disk on demand instead of staying resident in RAM).
 - Node defaults are now `load_mode=0=NONE` + `lazy_mode=2=ON`, applied in the backend whenever a preset sets neither (explicit values still win). Measured on Windows/Qwen4-35B-A3B: fastest generation and ~50% lower VRAM reserve than `MMAP` + lazy `ON` (mmap span overallocation and prefill page faults).
