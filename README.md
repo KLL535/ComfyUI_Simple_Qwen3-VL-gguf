@@ -13,6 +13,7 @@ In the latest update added a new `keep_vram` mode, which allows you to keep the 
 
 **Nightly (tests)**
 
+- Fix Basalt configs
 - Added new backend Basalt (only for RTX50xx)
 
 <img width="462" height="534" alt="image" src="https://github.com/user-attachments/assets/38152762-568c-4840-a49e-42ea6364dc90" />
@@ -178,8 +179,6 @@ pause
 Run the `.bat` file.
 Wait for the server to initialize and load the model (check the console output).
 Open your browser and navigate to `http://127.0.0.1:8080/`. You should see the Basalt Web UI / Stats page.
-
-After that, join the server http://127.0.0.1:8080/
 
 **4. Integration with ComfyUI Node**
 Once the standalone test is successful, you can use Basalt directly inside ComfyUI.
@@ -778,13 +777,12 @@ Speculative decoding accelerates text generation by using a draft model (or stat
 | Field | Type | Default | Description |
 |--------|--------|--------|--------|
 | n_ctx | int | 8192 | CLI: --max-context. Maximum context size. Rule: image_tokens + input_tokens + max_tokens ≤ n_ctx. Increasing this increases VRAM consumption. |
-| n_batch | int | 2048 | CLI: --prefill. Batch size for prompt processing. Lower = less VRAM, higher = faster prompt evaluation. Use 0 to AUTO |
 | basalt_kv | dropdown | fp16 | CLI: --kv. Basalt-specific KV-cache quantization type: int8, fp8, fp16, nvfp4, q4_0, k8v4, k8v5. |
 
 🎲 Sampling & Generation
 | Field | Type | Default | Description |
 |--------|--------|--------|--------|
-| max_tokens | int | 2048 | CLI: --max-new, Payload: max_tokens. Maximum tokens to generate. Thinking models usually need more (4096+). |
+| max_tokens | int | 2048 | Payload: max_tokens. Maximum tokens to generate. Thinking models usually need more (4096+). |
 | temperature | float | 0.7 | Payload: temperature. Sampling temperature. Lower (0.1) = deterministic, Higher (1.5+) = creative. |
 | top_p | float | 0.92 | Payload: top_p. Nucleus sampling cutoff. Model considers tokens whose cumulative probability reaches this value. |
 | min_p | float | 0.05 | Payload: min_p. Minimum probability threshold. Tokens with prob < min_p × top_token_prob are filtered out. |
@@ -797,15 +795,13 @@ Speculative decoding accelerates text generation by using a draft model (or stat
 
 | Field | Type | Default | Description |
 |--------|--------|--------|--------|
-| cpu_moe | bool | False | CLI: --resident-experts (if True) or --no-pool (if False). Unload ALL MoE experts into RAM to minimize VRAM usage (slower inference). |
 | moe_cache_size | int | 0 | CLI: --resident-budget-gib. Size of the MoE expert cache. Specified in MB in UI, automatically converted to GiB for the CLI flag. |
-| moe_cache_cpu_share | float | 0.0 | CLI: --prefill-cpu-share. The proportion of MoE cache misses computed on the CPU during prompt prefill (0.0–1.0). |
-| n_threads | int | 8 | CLI: --pool-workers. Number of CPU threads for the MoE worker pool. Match physical cores for best performance. |
-| split_mode | dropdown/int | 0-NONE | CLI: --gpu-mode. GPU splitting mode: 0=NONE (single GPU), 1=LAYER (distribute layers), 2=ROW (tensor parallelism). |
-| cuda_device | string | "" | Env: CUDA_VISIBLE_DEVICES, CLI: --gpu. Sets visible GPU indices. Single index (0) or comma-separated (0,1). |
-| tensor_split | list of strings | "" | CLI: --tensor-split. Fractions for GPU split (e.g., 0.7, 0.3). Only active when split_mode = 1=LAYER. |
+| split_mode | dropdown/int | 0-NONE | CLI: --gpu-mode. GPU splitting mode for multi-GPU setups. 0=NONE (single GPU, flag omitted), 1=LAYER (distributes layers across GPUs, generates --gpu-mode split), 2=ROW (tensor parallelism / peer memory, generates --gpu-mode peer). |
+| main_gpu | int | 0 | CLI: --gpu (fallback). Index of the primary GPU (as in nvidia-smi). Used as the target for single-GPU setups or when cuda_device is empty. The primary GPU handles output layers and context routing. |
+| cuda_device | string | "" | CLI: --gpu. Explicitly sets the GPU indices for the server. Accepts a single index ("0"), a comma-separated list ("0,1"), or "all". Overrides main_gpu when multiple cards are specified. |
+| tensor_split | list of strings | "" | CLI: --gpu-share. VRAM fractions for GPU split (e.g., 0.7, 0.3). Only active when split_mode = 1=LAYER. If the number of fractions doesn't match the GPU count, the parameter is ignored. |
 | ram_reserve_mib | int | 2048 | CLI: --ram-reserve-mib. Amount of system RAM to leave free. Critical protection against Windows OOM/swapping. |
-| vram_reserve_mib | int | 512 | CLI: --vram-reserve-mib. Amount of VRAM to leave free on the primary GPU for scratch buffers and compute graphs. |
+| vram_reserve_mib | int | -1 | CLI: --vram-reserve-mib. Amount of VRAM to leave free on the primary GPU for scratch buffers and compute graphs. -1 = Auto |
 | stall_seconds | int | 120 | CLI: --stall-seconds. Hang timeout. If the Python server crashes or hangs, the engine will terminate itself to release the GPU. |
 
 💬 Chat, Prompts & Variables
@@ -838,7 +834,7 @@ Everything related to "thinking" has been moved here.
 
 | Field | Type | Default | Description |
 |--------|--------|--------|--------|
-| basalt_vision | list | dynamic | CLI: --vision. Basalt vision mode: dynamic (allocates VRAM per request, recommended), static (pre-allocated), none (rejects images, saves VRAM). |
+| basalt_vision | list | dynamic | CLI: --vision. Basalt vision mode: dynamic (allocates VRAM per request, recommended), off (rejects images, saves VRAM), cpu (images on the CPU, much slower, no VRAM cost), 0,1,2,3 (sidecar basalt-vision on that GPU). |
 | max_images | int | 10 | Limit on total incoming images across image/image2/image3 inputs (batch mode can send many) | 
 | image_quality | int | 95 | JPEG quality (1-100) when encoding images to data URIs. Higher = better quality, larger size |
 | image_content_key | string | image_url | Key used for image parts in the chat content array: {'type': KEY, KEY: {...}}. Standard OpenAI-compatible value is 'image_url'. Some handlers expect 'image' instead — set it here if images are ignored. |
@@ -847,18 +843,17 @@ Everything related to "thinking" has been moved here.
 
 | Field | Type | Default | Description |
 |--------|--------|--------|--------|
-| speculative_enabled | bool | False | Master switch to enable the speculative decoding block in the Basalt CLI. |
-| speculative_type | int | 3=MTP | CLI: --drafter. Algorithm type: 3=MTP (built-in, recommended for Qwen), 4=DFlash, 5=DSpark. (N-gram is handled via separate flags if selected). |
-| draft_n_max | int | 2 | CLI: --spec. Maximum number of draft tokens to generate per step. The verification window is set to draft_n_max + 1. |
-| draft_p_min | float | 0.0 | CLI: --draft-p-min. Minimum probability threshold to accept a draft token. 0.0 = accept all. |
-| draft_model_path | string | "" | CLI: --draft-model. Path to external draft GGUF model. Required for DFlash and DSpark. Leave empty for built-in MTP. |
+| speculative_enabled | bool | False | Master switch to enable speculative decoding. When False, the script forces --spec 0. When True, it configures the drafter based on speculative_type. |
+| speculative_type | int | 3=MTP | Algorithm type. 3=MTP (built-in, no CLI flag sent), 4=DFlash (sends --drafter dflash2), 7/8=N-gram (sends --suffix-draft). |
+| draft_n_max | int | 2 | CLI: --spec. Maximum number of draft tokens to generate per step. If 0 the flag is default by Basalt. |
+| ngram_size_n | int | 8 | CLI: --suffix-draft. N-gram window size: how many previous tokens to match when searching for continuations. Only active when speculative_type = 7/8. If 0 the flag is default by Basalt. |
 
 🛠️ Debug, System & Advanced
 
 | Field | Type | Default | Description |
 |--------|--------|--------|--------|
-| verbose | bool | False | CLI: --verbose. Enables detailed verbose logging from the Basalt engine to the console. |
-| debug | bool | True | CLI: --debug. Enables timing output for each stage of the script and server lifecycle. |
+| verbose | bool | False | CLI: --debug. Enables detailed verbose logging from the Basalt engine to the console. |
+| debug | bool | True | Enables timing output for each stage of the script and server lifecycle. |
 | debug_output | bool | False | Prints the final LLM text output directly to the console for quick inspection. | 
 | streaming_mode | bool | True | Payload: stream. Enables token streaming. | 
 | clearing_cache | bool | True | Clear cache to prevent execution freezing during heavy memory activity | 
@@ -866,7 +861,6 @@ Everything related to "thinking" has been moved here.
 | force_gc_unload | bool | False | Force garbage collection after deleting LLM model. Prevents memory leake | 
 | batch_limit | int | 10 | Batch dispatch mode only (direct_clean_batch / keep_vram_batch). Number of accumulated results to collect before flushing to Part B. Higher = fewer Part B executions, but more RAM held in the accumulator. Flush also happens on the last queued task regardless of this value. | 
 | interrupt_mode | dropdown | interrupt | Batch dispatch mode only. How intermediate (accumulating) tasks stop downstream execution: • interrupt — raises InterruptProcessingException; jobs show as interrupted in history. • blocking — uses ExecutionBlocker; cleaner history, but requires ComfyUI ExecutionBlocker support. |  
-| script | string | "qwen3vl_run.py" | Name of Python script to execute. Usually don't need to change |
 | extra | string | "" | JSON dict of extra keys passed to backend script. For advanced custom parameters |
 
  🌐 Server Options
@@ -1080,19 +1074,18 @@ For 8 GB, 12 GB, 16 GB VRAM
   "script": "basalt_run.py",
   "model_path": "I:/LLM/qwen/Qwen4-35B-A3B-STQ-3.000bpw-16GB.basalt",
   "n_ctx": 20480,
-  "n_batch": 0,
-  "n_ubatch": 128,
-  "basalt_kv": "nvfp4",
-  "max_tokens": 8096,
   "temperature": 1,
   "top_p": 0.95,
   "min_p": 0,
   "top_k": 20,
   "repeat_penalty": 1,
-  "cpu_moe": true,
   "enable_thinking": true,
   "reasoning_effort": "xhigh",
-  "server_dir": "H:/src/basalt-v0.7.3-windows-x64"
+  "speculative_enabled": true,
+  "draft_n_max": 0,
+  "ngram_size_n": 0,
+  "server_dir": "H:\\src\\basalt-v0.8.0-windows-x64",
+  "server_port": 8080
 }
 ```
 
