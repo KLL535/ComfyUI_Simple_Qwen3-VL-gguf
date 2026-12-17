@@ -1,5 +1,6 @@
 # Nightly
 
+- Fix config for Basalt
 - Added new backend Basalt (only for RTX50xx)
 
 ## Memory loading (2026-12-09)

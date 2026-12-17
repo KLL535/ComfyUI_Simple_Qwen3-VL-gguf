@@ -25,13 +25,13 @@ _ADVANCED_DEFAULTS = {
     "n_keep": 256,
     "logits_all": False,
     "offload_kqv": True,
-    "load_mode": "-1=AUTO",
-    "lazy_mode": "1=AUTO",
+    "load_mode": -1,        # "-1=AUTO" -> -1
+    "lazy_mode": 1,         # "1=AUTO" -> 1
     "use_mmap": False,      # Старая версия для совместимости diff_config
     "use_mlock": False,     # Старая версия для совместимости diff_config
     "pool_size": 4194304,
     "swa_full": False,
-    "type_k": 1,          # "1=F16" -> 1
+    "type_k": 1,            # "1=F16" -> 1
     "type_v": 1,
     # sampling
     "max_tokens": 2048,
@@ -154,7 +154,7 @@ _ADVANCED_DEFAULTS = {
     "server_engine_bin": "",
     "server_host": "127.0.0.1",
     "server_port": 8080,
-    "basalt_kv": "fp16",
+    "basalt_kv": "auto",
     "basalt_vision": "dynamic",
     "server_ready_timeout": 240,
     "server_request_timeout": 30,
@@ -163,7 +163,7 @@ _ADVANCED_DEFAULTS = {
     "server_unload_strategy": "kill",
 
     "ram_reserve_mib": 2048,
-    "vram_reserve_mib": 512,
+    "vram_reserve_mib": -1,
     "stall_seconds": 120,
 }
 
@@ -397,7 +397,7 @@ class Qwen3VL_AdvancedConfig:
                     "min": 0,
                     "max": 65536,
                     "step": 32,
-                    "tooltip": "Batch size for prompt processing. Lower = less VRAM, higher = faster. Qwen4: 256. For basalt it is --prefill parameter and 0 = auto",
+                    "tooltip": "Batch size for prompt processing. Lower = less VRAM, higher = faster. Qwen4: 256.",
                 }),
                 "n_ubatch": ("INT", {
                     "default": 512,
@@ -425,8 +425,8 @@ class Qwen3VL_AdvancedConfig:
                     "default": "1=F16",
                     "tooltip": "KV-cache quantization type for V. Some variants may not work.",
                 }),
-                "basalt_kv": (["int8", "fp8", "fp16", "nvfp4", "q4_0", "k8v4", "k8v5"], {
-                    "default": "fp16",
+                "basalt_kv": (["auto", "int8", "fp8", "fp16", "nvfp4", "k8v4", "k8v5"], {
+                    "default": "auto",
                     "tooltip": "Basalt only. KV-cache quantization type. Passed as --kv to the Basalt server.",
                 }),
                 "load_mode": (list(LOAD_MODES.keys()), {
@@ -600,8 +600,8 @@ class Qwen3VL_AdvancedConfig:
                     "tooltip": "Basalt only. How much RAM to leave for Windows. Protection against swapping and OS freezing. "
                 }),
                 "vram_reserve_mib": ("INT", {
-                    "default": 512, "min": 0, "max": 8192, "step": 128,
-                    "tooltip": "Basalt only. How much VRAM should be left free on the primary GPU for scratch buffers and graphs?"
+                    "default": -1, "min": -1, "max": 8192, "step": 1,
+                    "tooltip": "Basalt only. How much VRAM should be left free on the primary GPU. -1 = auto — Basalt will automatically set 700 MiB on Windows for Qwen4"
                 }),
                 "stall_seconds": ("INT", {
                     "default": 120, "min": 0, "max": 600, "step": 10,
@@ -783,12 +783,18 @@ class Qwen3VL_AdvancedConfig:
                     "default": False,
                     "tooltip": "Load mmproj even without media inputs. For backward compatibility.",
                 }),
-                "basalt_vision": (["dynamic", "static", "none"], {
+                "basalt_vision": (["dynamic", "off", "cpu", "0", "1", "2", "3"], {
                     "default": "dynamic",
                     "tooltip": "Basalt only. Vision mode (--vision flag):\n"
-                               "• dynamic — GPU memory for image embeddings allocated per request (recommended for Qwen4)\n"
-                               "• static  — pre-allocated GPU memory for vision\n"
-                               "• none    — no image input (saves VRAM, images will be rejected with HTTP 400)",
+                               "• dynamic — encoder inside the engine on the main GPU, "
+                               "borrows the expert cache's last slots per image (recommended, "
+                               "no extra VRAM at rest)\n"
+                               "• off     — no image input; images are rejected with HTTP 400\n"
+                               "• cpu     — sidecar bin/basalt-vision on the CPU (much slower, no VRAM cost)\n"
+                               "• 0,1,2,3 — sidecar basalt-vision on that GPU (costs a slice of its expert cache)\n"
+                               "Note: changing the mode can change the last bits of a greedy answer, "
+                               "since the expert cache size shifts (docs: Vision).\n"
+                               "For GPU indices >3 or a custom binary, use server_extra_args: --vision <N>",
                 }),
                 "image_min_tokens": ("INT", {
                     "default": 0,
@@ -920,10 +926,10 @@ class Qwen3VL_AdvancedConfig:
                 }),
                 "draft_n_max": ("INT", {
                     "default": 2,
-                    "min": 1,
+                    "min": 0,
                     "max": 32,
                     "step": 1,
-                    "tooltip": "Maximum number of draft tokens to generate per step. Recommended: 2 for MTP, 7 for DFlash.",
+                    "tooltip": "Maximum number of draft tokens to generate per step. Recommended for llama: 2 for MTP, 7 for DFlash. Recommended for Basalt: 0 for auto",
                 }),
                 "draft_p_min": ("FLOAT", {
                     "default": 0.0,
@@ -977,10 +983,10 @@ class Qwen3VL_AdvancedConfig:
                 }),
                 "ngram_size_n": ("INT", {
                     "default": 8,
-                    "min": 2,
+                    "min": 0,
                     "max": 32,
                     "step": 1,
-                    "tooltip": "[N-gram only] Size of the n-gram window (N).",
+                    "tooltip": "[N-gram only] Size of the n-gram window (N). Recommended for Basalt: 0 for auto",
                 }),
                 "ngram_size_m": ("INT", {
                     "default": 16,
@@ -1416,7 +1422,7 @@ class Qwen3VL_AdvancedConfig:
             "server_python_exe": g("server_python_exe", ""),
             "server_host": g("server_host", "127.0.0.1"),
             "server_port": g("server_port", 8080),
-            "basalt_kv": g("basalt_kv", "fp16"),
+            "basalt_kv": g("basalt_kv", "auto"),
             "basalt_vision": g("basalt_vision", "dynamic"),
             "server_ready_timeout": g("server_ready_timeout", 240),
             "server_request_timeout": g("server_request_timeout", 30),
@@ -1425,7 +1431,7 @@ class Qwen3VL_AdvancedConfig:
             "server_unload_strategy": g("server_unload_strategy", "kill"),
 
             "ram_reserve_mib": g("ram_reserve_mib", 2048),
-            "vram_reserve_mib": g("vram_reserve_mib", 512),
+            "vram_reserve_mib": g("vram_reserve_mib", -1),
             "stall_seconds": g("stall_seconds", 120),
 
         }

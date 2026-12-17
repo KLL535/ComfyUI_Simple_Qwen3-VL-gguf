@@ -28,25 +28,25 @@
 📁 Model & Paths
   script                 : [🔷 Параметр ноды] | Выбор backend-скрипта | Default: "qwen3vl_run.py"
   model_path             : --model | Путь к .gguf/.basalt модели | Default: ""
-  mmproj_path            : [⚠️ Не реализовано] | Basalt управляет проектором через --vision или bundle | Default: ""
+  mmproj_path            : [⚠️ Не реализовано] | Путь к проектору. В Basalt он встроен в модель. | Default: ""
 
 🗄️ Memory & Context
   n_ctx                  : --max-context | Размер контекста | Default: 8192
-  n_batch                : --prefill | Размер чанка для обработки промпта | Default: 2048
+  n_batch                : [⚠️ Не реализовано] | Размер чанка для обработки промпта | Default: 2048
   n_ubatch               : [⚠️ Не реализовано] | Micro-batch size | Default: 512
   n_keep                 : [⚠️ Не реализовано] | Токены для сохранения в начале KV-кэша | Default: 256
   offload_kqv            : [⚠️ Не реализовано] | Выгрузка KV-кэша на GPU (Basalt управляет этим автоматически) | Default: True
-  type_k                 : [⚠️ Не реализовано] | Тип квантования K | Default: "1=F16"
-  type_v                 : [⚠️ Не реализовано] | Тип квантования V | Default: "1=F16"
-  basalt_kv              : --kv | Тип KV-кэша Basalt (int8/fp8/fp16/nvfp4/q4_0/k8v4/k8v5) | Default: "fp16"
-  load_mode              : [⚠️ Не реализовано] | Режим загрузки весов | Default: "-1=AUTO"
-  lazy_mode              : [⚠️ Не реализовано] | Ленивая загрузка тензоров | Default: "1=AUTO"
+  type_k                 : [⚠️ Не реализовано] | Тип квантования K | Default: 1
+  type_v                 : [⚠️ Не реализовано] | Тип квантования V | Default: 1
+  basalt_kv              : --kv | Тип KV-кэша Basalt | Default: "auto"
+  load_mode              : [⚠️ Не реализовано] | Режим загрузки весов | Default: -1
+  lazy_mode              : [⚠️ Не реализовано] | Ленивая загрузка тензоров | Default: 1
   pool_size              : [⚠️ Не реализовано] | Размер пула памяти | Default: 4194304
   logits_all             : [⚠️ Не реализовано] | Вычисление логитов для всех токенов | Default: False
   swa_full               : [⚠️ Не реализовано] | Полное скользящее окно внимания | Default: False
 
 🎲 Sampling & Generation
-  max_tokens             : --max-new, payload["max_tokens"] | Макс. число генерируемых токенов | Default: 2048
+  max_tokens             : payload["max_tokens"] | Макс. число генерируемых токенов | Default: 2048
   temperature            : payload["temperature"] | Температура сэмплирования | Default: 0.7
   top_p                  : payload["top_p"] | Nucleus sampling | Default: 0.92
   min_p                  : payload["min_p"] | Минимальный порог вероятности токена | Default: 0.05
@@ -59,17 +59,17 @@
 ⚙️ Hardware & Acceleration
   n_gpu_layers           : [⚠️ Не реализовано] | Basalt управляет слоями автоматически | Default: -1
   n_cpu_moe              : [⚠️ Не реализовано] | Эксперты на CPU | Default: 0
-  cpu_moe                : --resident-experts / --no-pool | Выгрузка всех экспертов MoE в RAM | Default: False
+  cpu_moe                : [⚠️ Не реализовано] | Выгрузка всех экспертов MoE в RAM | Default: False
   moe_cache_size         : --resident-budget-gib | Кэш экспертов MoE (в GiB, конвертируется из MB) | Default: 0
-  moe_cache_cpu_share    : --prefill-cpu-share | Доля вычислений MoE на CPU при префилле (0.0-1.0) | Default: 0.0
-  n_threads              : --pool-workers | CPU потоки для MoE пула | Default: 8
-  flash_attn_type        : [⚠️ Не реализовано] | Тип Flash Attention | Default: "-1=AUTO"
-  split_mode             : --gpu-mode | Режим распределения GPU (split=LAYER, tensor=ROW) | Default: "0=NONE"
-  main_gpu               : [⚠️ Не реализовано] | Индекс основной GPU | Default: 0
-  cuda_device            : CUDA_VISIBLE_DEVICES, --gpu | Индексы используемых GPU | Default: ""
-  tensor_split           : --tensor-split | Доли модели для каждой GPU (при split_mode=LAYER) | Default: ""
+  moe_cache_cpu_share    : [⚠️ Не реализовано] | Доля вычислений MoE на CPU при префилле (0.0-1.0) | Default: 0.0
+  n_threads              : [⚠️ Не реализовано] | CPU потоки для MoE пула | Default: 8
+  flash_attn_type        : [⚠️ Не реализовано] | Тип Flash Attention | Default: -1
+  split_mode             : --gpu-mode | Режим распределения GPU | Default: 0
+  main_gpu               : --gpu | Индекс основной GPU | Default: 0
+  cuda_device            : --gpu | Индексы используемых GPU | Default: ""
+  tensor_split           : --gpu-share | Доли модели для каждой GPU | Default: ""
   ram_reserve_mib        : --ram-reserve-mib | Резерв RAM для защиты ОС от OOM | Default: 2048
-  vram_reserve_mib       : --vram-reserve-mib | Резерв VRAM для scratch-буферов | Default: 512
+  vram_reserve_mib       : --vram-reserve-mib | Резерв VRAM для scratch-буферов | Default: -1
   stall_seconds          : --stall-seconds | Таймаут зависания сервера | Default: 120
 
 💬 Chat, Prompts & Variables
@@ -106,7 +106,7 @@
 
 🖼️ Multimodal & Media
   force_mmproj           : [⚠️ Не реализовано] | Принудительная загрузка mmproj | Default: False
-  basalt_vision          : --vision | Режим зрения Basalt (dynamic/static/none) | Default: "dynamic"
+  basalt_vision          : --vision | Режим зрения Basalt | Default: "dynamic"
   image_min_tokens       : [⚠️ Не реализовано] | Мин. токены для эмбеддингов изображения | Default: 0
   image_max_tokens       : [⚠️ Не реализовано] | Макс. токены для эмбеддингов изображения | Default: 0
   max_images             : [🔷 Параметр ноды] | Лимит входящих изображений | Default: 10
@@ -126,26 +126,26 @@
   video_content_key      : [⚠️ Не реализовано] | Ключ для video part | Default: "video"
 
 ⚡ Speculative Decoding
-  speculative_enabled    : [logic] | Включает блок speculative в CLI | Default: False
-  speculative_type       : --drafter | Тип спекулятивного декодирования (mtp/dflash2/dspark) | Default: "3=MTP..."
-  draft_n_max            : --spec | Макс. число draft токенов (окно = draft + 1) | Default: 2
-  draft_p_min            : --draft-p-min | Порог принятия draft токена | Default: 0.0
-  draft_model_path       : --draft-model | Путь к внешней draft модели (для DFlash/DSpark) | Default: ""
+  speculative_enabled    : --spec | Включает блок speculative в CLI | Default: False
+  speculative_type       : --drafter | Тип спекулятивного декодирования | Default: 3
+  draft_n_max            : --spec | Макс. число draft токенов | Default: 2
+  draft_p_min            : [⚠️ Не реализовано] | Default: 0.0
+  draft_model_path       : [⚠️ Не реализовано] | Default: ""
   draft_n_gpu_layers     : [⚠️ Не реализовано] | Слои draft модели на GPU | Default: -1
   draft_n_ubatch         : [⚠️ Не реализовано] | Micro-batch draft модели | Default: 0
   draft_cpu_moe          : [⚠️ Не реализовано] | Эксперты draft модели на CPU | Default: False
   draft_n_cpu_moe        : [⚠️ Не реализовано] | Число слоев экспертов draft на CPU | Default: 0
   draft_backend_sampling : [⚠️ Не реализовано] | Использование backend sampler для draft | Default: True
-  ngram_size_n           : --suffix-draft-n | Размер n-gram окна | Default: 8
-  ngram_size_m           : --suffix-draft-m | Макс. длина продолжения n-gram | Default: 16
-  ngram_min_hits         : --suffix-draft-min-hits | Мин. совпадений для предложения draft | Default: 1
-  ngram_max_entries_per_key: --suffix-draft-max-entries | Макс. продолжений на ключ n-gram | Default: 4
+  ngram_size_n           : --suffix-draft | Размер n-gram окна | Default: 8
+  ngram_size_m           : [⚠️ Не реализовано] | Макс. длина продолжения n-gram | Default: 16
+  ngram_min_hits         : [⚠️ Не реализовано] | Мин. совпадений для предложения draft | Default: 1
+  ngram_max_entries_per_key: [⚠️ Не реализовано] | Макс. продолжений на ключ n-gram | Default: 4
   ctx_checkpoints        : [⚠️ Не реализовано] | Чекпоинты контекста | Default: 0
   checkpoint_on_device   : [⚠️ Не реализовано] | Хранение чекпоинтов в VRAM | Default: False
 
 🔢 Embeddings & TTS
   extract_embedding      : [⚠️ Не реализовано] | Режим извлечения эмбеддингов | Default: False
-  pooling_type           : [⚠️ Не реализовано] | Стратегия пулинга | Default: "0=NONE"
+  pooling_type           : [⚠️ Не реализовано] | Стратегия пулинга | Default: 0
   tokenizer_path         : [⚠️ Не реализовано] | Путь к внешнему токенизатору | Default: ""
   embedding_scale        : [⚠️ Не реализовано] | Масштабирование вектора эмбеддинга | Default: 1.0
   convert_emb_to_cond    : [⚠️ Не реализовано] | Конвертация в CONDITIONING ComfyUI | Default: False
@@ -155,8 +155,8 @@
   language               : [⚠️ Не реализовано] | Язык для TTS | Default: ""
 
 🛠️ Debug, System & Advanced
-  verbose                : --verbose | Подробный лог движка Basalt | Default: False
-  debug                  : --debug, [logic] | Логирование таймингов и этапов скрипта | Default: True
+  verbose                : [logic] | Подробный лог движка Basalt | Default: False
+  debug                  : [🔷 Параметр ноды] | Логирование таймингов и этапов скрипта | Default: True
   debug_output           : [logic] | Вывод финального текста LLM в консоль | Default: False
   debug_reasoning        : [⚠️ Не реализовано] | Логирование деталей рассуждений | Default: False
   debug_native_log       : [⚠️ Не реализовано] | Повышение verbosity нативного лога | Default: False
@@ -181,15 +181,6 @@
   server_chat_timeout    : [logic] | Таймаут генерации чата (сек) | Default: 1800
   server_unload_strategy : [logic] | Стратегия выгрузки (kill / unload) | Default: "kill"
   server_extra_args      : [CLI append] | Дополнительные аргументы CLI для сервера | Default: ""
-
-⚠️ Нет в конфигураторе, но парамет принимается скриптом
-  grammar_enabled
-  grammar
-  tfs
-  typical_p
-  top_a
-  dynatemp_range
-  dynatemp_exponent
 """
 
 import os
@@ -209,12 +200,13 @@ import urllib.error
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from PIL import Image
+import shlex
 
 current_dir = str(Path(__file__).parent)
 if current_dir not in sys.path:
     sys.path.insert(0, current_dir)
 
-from debug_print import _debug_print, _debug_info
+from debug_print import _debug_print
 from helpers import _parse_strings_list, _parse_float_list
 
 def _find_engine_bin(basalt_dir: str, config: Dict[str, Any]) -> str:
@@ -345,8 +337,14 @@ def _find_python_exe(config: Dict[str, Any]) -> str:
 
 def _build_server_cmd(config: Dict[str, Any], basalt_dir: str, host: str, port: int) -> List[str]:
     """
-    Собирает команду запуска basalt.exe с преобразованием UI-параметров в CLI-флаги.
+    Собирает команду запуска serve.server с преобразованием UI-параметров в CLI-флаги.
     """
+    def _get_int(key: str, default: int) -> int:
+        val = config.get(key)
+        if val is None or str(val).strip() == "":
+            return default
+        return int(val)
+
     python_exe = _find_python_exe(config)
     model_path = (config.get("model_path") or "").strip()
     if not model_path:
@@ -362,220 +360,103 @@ def _build_server_cmd(config: Dict[str, Any], basalt_dir: str, host: str, port: 
         "--port", str(port),
     ]
 
-    # === Вспомогательная функция для добавления флагов ===
-    def _add(key, flag, cast=str, default=None):
-        v = config.get(key, default)
-        if v is not None and str(v).strip() != "":
-            cmd.extend([flag, str(cast(v))])
+    # === 1. БАЗОВЫЕ ПАРАМЕТРЫ СЕРВЕРА ===
+    n_ctx = _get_int("n_ctx", 8192)
+    cmd.extend(["--max-context", str(n_ctx)])
 
-    def _add_int(key, flag):
-        """Строгое приведение к int для N-gram параметров"""
-        raw = config.get(key)
-        if raw is None or str(raw).strip() == "":
-            return
-        try:
-            val = int(raw)
-        except (ValueError, TypeError) as e:
-            raise RuntimeError(
-                f"The parameter {key} must be an integer; received {raw!r}"
-            ) from e
-        cmd.extend([flag, str(val)])
-
-    # === 1. БАЗОВЫЕ ПАРАМЕТРЫ (прямой маппинг) ===
-    _add("n_ctx", "--max-context", int)
-    _add("max_tokens", "--max-new", int)
-    
-    kv = config.get("basalt_kv", "fp16")
-    if kv and kv != "fp16":
+    kv = str(config.get("basalt_kv") or "auto").strip().lower()
+    if kv not in ("", "auto", "default"):
         cmd.extend(["--kv", kv])
 
-    # === 2. GPU И МУЛЬТИ-GPU (с преобразованием) ===
-    
-    # split_mode: 0=NONE, 1=LAYER, 2=ROW → --gpu-mode split/tensor
-    split_mode = config.get("split_mode", "0=NONE")
-    if split_mode == "1=LAYER":
-        cmd.extend(["--gpu-mode", "split"])
-    elif split_mode == "2=ROW":
-        cmd.extend(["--gpu-mode", "tensor"])
-    # 0=NONE → флаг не передаем (по умолчанию single GPU)
+    # === 2. GPU И МУЛЬТИ-GPU ===
+    split_mode = _get_int("split_mode", 0)
+    main_gpu = str(_get_int("main_gpu", 0))
+    raw_cuda = str(config.get("cuda_device") or "").strip()
 
-    # cuda_device: "0" или "0,1" → --gpu и CUDA_VISIBLE_DEVICES
-    cuda_device = (config.get("cuda_device") or "").strip()
-    if cuda_device:
-        os.environ["CUDA_VISIBLE_DEVICES"] = cuda_device
-        cmd.extend(["--gpu", cuda_device])
-
-    # tensor_split: "[0.7, 0.3]" → --tensor-split (только для split режима)
-    tensor_split = _parse_float_list(config.get("tensor_split"))
-    if tensor_split and split_mode == "1=LAYER":
-        cmd.extend(["--tensor-split", ",".join(str(x) for x in tensor_split)])
-
-    # === 3. УПРАВЛЕНИЕ ПАМЯТЬЮ И MOE ===
-    #
-    # Взаимоисключающие режимы (порядок приоритета):
-    #   cpu_moe=True               → --resident-experts  (все эксперты в RAM, пул не нужен)
-    #   cpu_moe=False + moe_mb>0   → --resident-budget-gib [--prefill-cpu-share]  (пул активен)
-    #   cpu_moe=False + moe_mb=0   → --no-pool --expert-cache auto  (пул выключен)
-    moe_mb = int(config.get("moe_cache_size", 0) or 0)
-    cpu_moe = bool(config.get("cpu_moe"))
-
-    cpu_share_raw = config.get("moe_cache_cpu_share")
-    try:
-        cpu_share = float(cpu_share_raw) if cpu_share_raw is not None else 0.0
-    except (ValueError, TypeError):
-        cpu_share = 0.0
-
-    if cpu_share > 1.0:
-        print(
-            f"[basalt] WARNING: moe_cache_cpu_share={cpu_share} > 1.0 — "
-            f"ignored (expected 0.0–1.0).",
-            file=sys.stderr,
-        )
-
-    if cpu_moe:
-        # Все эксперты в RAM — пул и --prefill-cpu-share не нужны
-        cmd.extend(["--resident-experts"])
-    elif moe_mb > 0:
-        # Явный бюджет пула → пул активен, --no-pool не передаём
-        cmd.extend(["--resident-budget-gib", str(round(moe_mb / 1024, 2))])
-        if 0.0 < cpu_share <= 1.0:
-            cmd.extend(["--prefill-cpu-share", str(cpu_share)])
+    if raw_cuda.lower() == "all":
+        gpu_mode = "peer" if split_mode == 2 else "split"
+        cmd.extend(["--gpu", "all", "--gpu-mode", gpu_mode])
     else:
-        # Пул не настроен → отключаем и просим adaptive кэш
-        cmd.append("--no-pool")
-        cmd.extend(["--expert-cache", "auto"])
-        if cpu_share > 0.0:
-            print(
-                f"[basalt] WARNING: moe_cache_cpu_share={cpu_share}, but "
-                f"moe_cache_size=0 — the expert pool is not configured; the parameter "
-                f"has been ignored.",
-                file=sys.stderr,
-            )
+        devices = [d.strip() for d in raw_cuda.split(",") if d.strip()] if raw_cuda else [main_gpu]
+        if split_mode == 0 or len(devices) <= 1:
+            target = main_gpu if main_gpu in devices else devices[0]
+            cmd.extend(["--gpu", target])
+        else:
+            shares = _parse_float_list(config.get("tensor_split"))
+            if shares and len(shares) != len(devices):
+                print("[basalt] WARNING: tensor_split length != GPU count — ignored.", file=sys.stderr)
+                shares = None
 
-    # === 4. ЗАЩИТА СИСТЕМЫ (критично для Windows) ===
-    
-    # ram_reserve_mib: сколько RAM оставить системе
-    ram_reserve = config.get("ram_reserve_mib", 2048)
-    cmd.extend(["--ram-reserve-mib", str(ram_reserve)])
+            pairs = list(zip(devices, shares)) if shares else [(d, None) for d in devices]
+            pairs.sort(key=lambda p: p[0] != main_gpu)
 
-    # vram_reserve_mib: сколько VRAM оставить свободной
-    vram_reserve = config.get("vram_reserve_mib", 512)
-    cmd.extend(["--vram-reserve-mib", str(vram_reserve)])
+            gpu_mode = "peer" if split_mode == 2 else "split"
+            cmd.extend(["--gpu", ",".join(d for d, _ in pairs), "--gpu-mode", gpu_mode])
 
-    # stall_seconds: таймаут зависания
-    stall = config.get("stall_seconds", 120)
-    cmd.extend(["--stall-seconds", str(stall)])
+            if shares and gpu_mode != "peer":
+                cmd.extend(["--gpu-share", ",".join(str(s) for _, s in pairs)])
+
+    # === 3. УПРАВЛЕНИЕ MOE ===
+    moe_mb = _get_int("moe_cache_size", 0)
+    if moe_mb > 0:
+        budget_gib = round(moe_mb / 1024.0, 2)
+        if budget_gib > 0:
+            cmd.extend(["--resident-budget-gib", str(budget_gib)])
+
+    # === 4. ЗАЩИТА СИСТЕМЫ ===
+    vram_reserve_mib = _get_int("vram_reserve_mib", -1)
+    if vram_reserve_mib >= 0:
+        cmd.extend(["--vram-reserve-mib", str(vram_reserve_mib)])
+
+    ram_reserve = _get_int("ram_reserve_mib", 2048)
+    if ram_reserve >= 0:
+        cmd.extend(["--ram-reserve-mib", str(ram_reserve)])
+
+    stall = _get_int("stall_seconds", 120)
+    if stall >= 0:
+        cmd.extend(["--stall-seconds", str(stall)])
 
     # === 5. SPECULATIVE DECODING ===
-    if config.get("speculative_enabled"):
-        spec_type = (config.get("speculative_type") or "").strip()
-
-        # Классификация по UI-строке ("3=MTP (...)", "7=N-gram ...") — подстрока + префикс номера.
-        is_mtp    = ("MTP"    in spec_type) or spec_type.startswith("3=")
-        is_dflash = ("DFlash" in spec_type) or spec_type.startswith("4=")
-        is_dspark = ("DSpark" in spec_type) or spec_type.startswith("5=")
-        is_ngram  = ("N-gram" in spec_type) or spec_type.startswith(("7=", "8="))
-
-        if not any((is_mtp, is_dflash, is_dspark, is_ngram)):
+    if not config.get("speculative_enabled"):
+        cmd.extend(["--spec", "0"])
+    else:
+        spec_num = config.get("speculative_type", 3)
+        if spec_num == 3:
+            pass  # Qwen4 по умолчанию использует гибрид dmtp (MTP + DFlash 2)
+        elif spec_num == 4:
+            cmd.extend(["--drafter", "dflash2"])
+        elif spec_num in (7, 8):
+            ngram_n = _get_int("ngram_size_n", 8)
+            if ngram_n > 0:
+                cmd.extend(["--suffix-draft", str(ngram_n)])
+        else:
             raise RuntimeError(
-                f"speculative_type={spec_type!r} not recognized. "
-                f"Expected MTP (3=), DFlash (4=), DSpark (5=), N-gram (7=/8=)."
+                f"speculative_type={spec_num!r} is not supported in Basalt. "
+                f"Expected 3 (MTP/dmtp), 4 (DFlash 2), or 7/8 (N-gram/suffix-draft)."
             )
 
-        # N-gram не требует --drafter (работает через --suffix-draft)
-        if is_mtp:
-            cmd.extend(["--drafter", "mtp"])
-        elif is_dflash:
-            cmd.extend(["--drafter", "dflash2"])
-        elif is_dspark:
-            cmd.extend(["--drafter", "dspark"])
+        draft_max = _get_int("draft_n_max", 2)
+        if draft_max > 0:
+            cmd.extend(["--spec", str(draft_max)])
 
-        # draft_n_max → --spec N (окно верификации = draft + 1)
-        draft_max = int(config.get("draft_n_max", 2) or 2)
-        cmd.extend(["--spec", str(draft_max + 1)])
-
-        # draft_p_min → --draft-p-min (только если явно > 0)
-        draft_p_min_raw = config.get("draft_p_min")
-        try:
-            draft_p_min = float(draft_p_min_raw) if draft_p_min_raw is not None else 0.0
-        except (ValueError, TypeError):
-            draft_p_min = 0.0
-        if draft_p_min > 0.0:
-            cmd.extend(["--draft-p-min", str(draft_p_min)])
-
-        # draft_model_path — только для DFlash/DSpark.
-        # Внешний MTP-драфтер пока не поддержан → райс с описанием.
-        # N-gram + external draft_model бессмыслен → райс.
-        draft_model = (config.get("draft_model_path") or "").strip()
-        if draft_model:
-            if is_dflash or is_dspark:
-                cmd.extend(["--draft-model", draft_model])
-            elif is_mtp:
-                raise RuntimeError(
-                    "Incompatible parameters: speculative_type=MTP + "
-                    "draft_model_path (external draft). An external MTP drafter "
-                    "(e.g., mtp-Q8_0.gguf) is NOT currently supported by this "
-                    "script. Please clear draft_model_path to use the "
-                    "built-in MTP, or select DFlash/DSpark if using an external "
-                    "draft model."
-                )
-            elif is_ngram:
-                raise RuntimeError(
-                    f"Incompatible parameters: speculative_type={spec_type!r} "
-                    f"(N-gram) does not use an external draft model, but "
-                    f"draft_model_path={draft_model!r} is specified. Please clear "
-                    f"draft_model_path."
-                )
-
-        # N-gram: --suffix-draft + 4 int-флага через _add_int
-        # (имена флагов --suffix-draft-* — допущение; если CLI Basalt
-        #  использует другие, правится здесь в 4 строках).
-        if is_ngram:
-            cmd.append("--suffix-draft")
-            _add_int("ngram_size_n",              "--suffix-draft-n")
-            _add_int("ngram_size_m",              "--suffix-draft-m")
-            _add_int("ngram_min_hits",            "--suffix-draft-min-hits")
-            _add_int("ngram_max_entries_per_key", "--suffix-draft-max-entries")
-
-    # === 6. BATCH И ПОТОКИ ===
-    
-    # n_batch → --prefill CHUNK (размер чанка для обработки промпта)
-    n_batch = config.get("n_batch")
-    if n_batch and n_batch > 0:
-        cmd.extend(["--prefill", str(n_batch)])
-
-    # n_threads → --pool-workers N (CPU воркеры для MoE)
-    n_threads = config.get("n_threads")
-    if n_threads and n_threads > 0:
-        cmd.extend(["--pool-workers", str(n_threads)])
-
-    # === 7. VISION ===
-    
-    vision = (config.get("basalt_vision") or "").strip()
-    if vision and vision != "none":
+    # === 6. VISION ===
+    vision = str(config.get("basalt_vision") or "dynamic").strip().lower()
+    if vision == "none":
+        vision = "off"
+    if vision:
         cmd.extend(["--vision", vision])
 
-    # === 8. DEBUG И СИСТЕМНЫЕ ФЛАГИ ===
-    
+    # === 7. DEBUG ===
     if config.get("verbose"):
-        cmd.append("--verbose")
-    
-    if config.get("debug"):
         cmd.append("--debug")
 
-    # grammar: поддержка JSON-schema и tool-calls
-    if config.get("grammar_enabled", False):
-        cmd.append("--grammar")
-
-    # === 9. EXTRA ARGS (ручной проброс) ===
+    # === 8. EXTRA ARGS ===
     extra_args = config.get("server_extra_args")
     if extra_args:
         if isinstance(extra_args, str):
-            # Строка с пробелами: "--arg1 val --arg2"
-            cmd.extend(extra_args.split())
+            cmd.extend([arg.strip('"') for arg in shlex.split(extra_args, posix=False)])
         elif isinstance(extra_args, list):
-            # Список: ["--arg1", "val"]
-            cmd.extend(extra_args)
+            cmd.extend(str(x) for x in extra_args)
 
     return cmd
 
@@ -620,8 +501,13 @@ def _start_server(config: Dict[str, Any], debug: bool) -> str:
     # Клиент не может подключиться к 0.0.0.0 — используем localhost
     connect_host = "127.0.0.1" if bind_host in ("0.0.0.0", "::") else bind_host
 
-    port_cfg = config.get("server_port", 8080)
-    port = int(port_cfg) if port_cfg else _find_free_port()
+    port_cfg = config.get("server_port")
+    if port_cfg is None:
+        port = 8080
+    elif int(port_cfg) == 0:
+        port = _find_free_port()
+    else:
+        port = int(port_cfg)
     base_url = f"http://{connect_host}:{port}"
 
     cmd = _build_server_cmd(config, basalt_dir, bind_host, port)
@@ -866,10 +752,9 @@ def _build_messages(config: Dict[str, Any], images: List[Any]) -> List[Dict[str,
     return messages
 
 def _build_payload(config: Dict[str, Any], alias: str,
-                   messages: List[Dict[str, Any]], tokenizer=None) -> Dict[str, Any]:
+                   messages: List[Dict[str, Any]]) -> Dict[str, Any]:
     """
     Формирует JSON payload для POST /v1/chat/completions.
-    Сигнатура расширена опциональным tokenizer, вызов в _inference не меняется.
     """
     payload: Dict[str, Any] = {
         "model": alias,
@@ -877,40 +762,23 @@ def _build_payload(config: Dict[str, Any], alias: str,
         "stream": bool(config.get("streaming_mode", True)),
     }
 
-    # === 1. ЛИМИТЫ И БАЗОВЫЙ СЕМПЛИНГ (с сохранением дефолтов UI) ===
     payload["max_tokens"] = int(config.get("max_tokens", 2048))
     payload["temperature"] = float(config.get("temperature", 0.7))
     payload["top_p"] = float(config.get("top_p", 0.92))
+    payload["min_p"]            = float(config.get("min_p", 0.05))
+    payload["top_k"]            = int(config.get("top_k", 0))
+    payload["seed"]             = int(config.get("seed", 42))
+    payload["repetition_penalty"] = float(config.get("repeat_penalty", 1.1))
+    payload["presence_penalty"]   = float(config.get("presence_penalty", 0.0))
+    payload["frequency_penalty"]  = float(config.get("frequency_penalty", 0.0))
 
-    for key, cast in (
-        ("min_p", float),
-        ("top_k", int),
-        ("seed", int),
-    ):
-        v = config.get(key)
-        if v is not None:
-            payload[key] = cast(v)
-
-    # === 2. ШТРАФЫ (Penalties) ===
-    for key, dst, cast in (
-        ("repeat_penalty", "repetition_penalty", float),
-        ("presence_penalty", "presence_penalty", float),
-        ("frequency_penalty", "frequency_penalty", float),
-    ):
-        v = config.get(key)
-        if v is not None:
-            payload[dst] = cast(v)
-
-    # === 3. СТОП-СЛОВА ===
     stop = _parse_strings_list(config.get("stop"))
     if stop:
         payload["stop"] = stop
 
-    # === 4. THINKING / REASONING ===
-    if config.get("enable_thinking") is not None:
-        payload["enable_thinking"] = bool(config["enable_thinking"])
-        
-    effort = (config.get("reasoning_effort_custom") or config.get("reasoning_effort") or "").strip()
+    payload["enable_thinking"] = bool(config.get("enable_thinking", False))
+
+    effort = (config.get("reasoning_effort_custom") or config.get("reasoning_effort") or "high").strip()
     if effort:
         payload["reasoning_effort"] = effort
 
@@ -918,27 +786,7 @@ def _build_payload(config: Dict[str, Any], alias: str,
     if reasoning_budget is not None and int(reasoning_budget) >= 0:
         payload["reasoning_budget"] = int(reasoning_budget)
 
-    # === 5. ГРАММАТИКА (если включена на сервере) ===
-    if config.get("grammar_enabled", False):
-        grammar = config.get("grammar")
-        if grammar:
-            payload["grammar"] = grammar
-
-    # === 6. РАСШИРЕННЫЕ СЕМПЛЕРЫ (требуют --more-samplers on на сервере) ===
-    for key in ("tfs", "typical_p", "top_a", "dynatemp_range", "dynatemp_exponent"):
-        v = config.get(key)
-        if v is not None:
-            try:
-                fval = float(v)
-                # Пропускаем дефолтные/нулевые значения, чтобы не засорять payload
-                if key == "typical_p" and fval >= 1.0: continue
-                if key in ("tfs", "top_a", "dynatemp_range") and fval <= 0.0: continue
-                payload[key] = fval
-            except (ValueError, TypeError):
-                pass
-
     return payload
-
 
 # ---------------------------------------------------------------------
 # Chat

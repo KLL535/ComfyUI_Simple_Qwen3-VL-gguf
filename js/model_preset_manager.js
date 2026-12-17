@@ -276,15 +276,15 @@ const ACTIVE_FOR_BASALT = [
     "script", "model_path",
 
     // 🗄️ Memory & Context 
-    "n_ctx", "n_batch", "basalt_kv",
+    "n_ctx", "basalt_kv",
 
     // 🎲 Sampling & Generation 
     "max_tokens", "temperature", "top_p", "min_p", "top_k",
     "repeat_penalty", "presence_penalty", "frequency_penalty",
 
     // ⚙️ Hardware & Acceleration 
-    "cpu_moe", "moe_cache_size", "moe_cache_cpu_share",
-    "n_threads", "split_mode", "cuda_device", "tensor_split", 
+    "moe_cache_size",
+    "split_mode", "main_gpu", "cuda_device", "tensor_split", 
     "ram_reserve_mib", "vram_reserve_mib", "stall_seconds",
 
     // 💬 Chat, Prompts & Variables
@@ -301,7 +301,7 @@ const ACTIVE_FOR_BASALT = [
     "basalt_vision", "max_images", "image_quality", "image_content_key", 
 
     // ⚡ Speculative Decoding 
-    "speculative_enabled", "speculative_type", "draft_n_max", "draft_p_min", "draft_model_path",
+    "speculative_enabled", "speculative_type", "draft_n_max", "ngram_size_n",
 
     // 🛠️ Debug, System & Advanced
     "verbose", "debug", "debug_output", "streaming_mode", 
