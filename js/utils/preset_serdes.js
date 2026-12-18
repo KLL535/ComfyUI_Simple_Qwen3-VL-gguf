@@ -27,8 +27,9 @@ export function patchServiceWidgets(node, presetCombo, options) {
             const names = [];
             for (let i = 0; i < this.widgets.length; i++) {
                 const w = this.widgets[i];
-                if (w && w.name) {
-                    names.push(w.name); // все имена, без skipSerialize
+                // ФИКС: пропускаем skipSerialize, чтобы совпадало с widgets_values
+                if (w && w.name && !w.skipSerialize) {
+                    names.push(w.name); 
                 }
             }
             o._widget_names = names;
@@ -53,7 +54,38 @@ export function patchServiceWidgets(node, presetCombo, options) {
         origConfigure.apply(this, arguments);
 
         // 3. Собираем карту { имя: значение } из того, что есть.
+
         let nameMap = null;
+
+        if (savedValues && savedNames) {
+            if (savedNames.length === savedValues.length) {
+                // Идеальный случай: длины совпадают (новый формат)
+                nameMap = {};
+                for (let i = 0; i < savedValues.length; i++) {
+                    nameMap[savedNames[i]] = savedValues[i];
+                }
+            } else if (savedNames.length > savedValues.length) {
+                // ← ФИКС: старый формат — фильтруем skipSerialize-имена
+                const skipNames = new Set();
+                for (const w of this.widgets) {
+                    if (w && w.name && w.skipSerialize) skipNames.add(w.name);
+                }
+                const filtered = savedNames.filter(n => !skipNames.has(n));
+                if (filtered.length === savedValues.length) {
+                    nameMap = {};
+                    for (let i = 0; i < savedValues.length; i++) {
+                        nameMap[filtered[i]] = savedValues[i];
+                    }
+                }
+            }
+        }
+
+        // Фолбэк: штатное поле нового ComfyUI
+        if (!nameMap && info.widgets_values_named) {
+            nameMap = info.widgets_values_named;
+        }
+        
+        /*let nameMap = null;
         if (savedValues && savedNames && savedNames.length === savedValues.length) {
             // Приоритет 1: наш _widget_names + widgets_values (позиционно).
             nameMap = {};
@@ -63,7 +95,7 @@ export function patchServiceWidgets(node, presetCombo, options) {
         } else if (info.widgets_values_named) {
             // Приоритет 2: штатное поле нового ComfyUI — уже карта.
             nameMap = info.widgets_values_named;
-        }
+        }*/
 
         // 4. Если карта есть — обновляем по именам.
         if (nameMap) {

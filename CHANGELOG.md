@@ -1,5 +1,6 @@
 # Nightly
 
+- Fix highlighting of the red button when there are differences from the preset.
 - Fix config for Basalt
 - Added new backend Basalt (only for RTX50xx)
 
