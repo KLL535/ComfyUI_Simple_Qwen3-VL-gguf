@@ -362,7 +362,7 @@ class Qwen3VL_AdvancedConfig:
                     "default": True,
                     "tooltip": "Show/hide group: model and projector paths.",
                 }),
-                "script": (["qwen3vl_run.py", "basalt_run.py"], {
+                "script": (["qwen3vl_run.py", "basalt_run.py", "strata_run.py"], {
                     "default": "qwen3vl_run.py",
                     "tooltip": "Backend script for inference.\n"
                                "• qwen3vl_run.py — llama-cpp-python - more versatile\n"

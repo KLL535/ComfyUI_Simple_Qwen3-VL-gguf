@@ -313,6 +313,41 @@ const ACTIVE_FOR_BASALT = [
     "server_request_timeout", "server_chat_timeout", "server_unload_strategy", "server_extra_args"
 ];
 
+// strata_run.py
+// Включает базовые нужные поля + все поля с пометкой "Basalt only" + всю группу Server Options
+const ACTIVE_FOR_STRATA = [
+    // 📁 Model & Paths
+    "script", "model_path",
+
+    // 🎲 Sampling & Generation 
+    "max_tokens", "temperature", "top_p", "min_p", "top_k",
+    "repeat_penalty", "presence_penalty", "frequency_penalty",
+
+    // ⚙️ Hardware & Acceleration 
+
+    // 💬 Chat, Prompts & Variables
+    "system_prompt_default", "system_preset_to_user_prompt", "user_prompt_after_content",
+    "enable_variables",
+
+    // 💭 Thinking
+    "enable_thinking", "reasoning_effort", "reasoning_effort_custom", "reasoning_budget",
+
+    // 📝 Prompt Template
+    "stop",
+
+    // 🖼️ Multimodal & Media
+    "max_images", "image_quality", "image_content_key", 
+
+    // 🛠️ Debug, System & Advanced
+    "verbose", "debug", "debug_output", "streaming_mode", 
+    "force_gc_start", "force_gc_unload", "batch_limit", "interrupt_mode", "extra",
+
+    // 🌐 Server Options
+    "server_dir", "server_python_exe", 
+    "server_host", "server_port", "server_ready_timeout", 
+    "server_request_timeout", "server_chat_timeout", "server_unload_strategy", "server_extra_args"
+];
+
 const GROUP_BUTTONS = [
     { icon: "📁", name: "📁 Model & Paths", title: "Model & Paths" },
     { icon: "🗄️", name: "🗄️ Memory & Context", title: "Memory & Context" },
@@ -602,9 +637,15 @@ function insertWidgetsAfter(node, target, widgets) {
 
 function applyScriptFilter(node, scriptName) {
     // Набор активных имён для выбранного скрипта
-    const activeSet = new Set(
-        scriptName === "basalt_run.py" ? ACTIVE_FOR_BASALT : ACTIVE_FOR_LLAMA
-    );
+    
+    const SCRIPT_SETS = {
+        "basalt_run.py": ACTIVE_FOR_BASALT,
+        "strata_run.py": ACTIVE_FOR_STRATA,
+        "qwen3vl_run.py": ACTIVE_FOR_LLAMA,
+    };
+
+    const activeList = SCRIPT_SETS[scriptName] || ACTIVE_FOR_LLAMA;
+    const activeSet = new Set(activeList);
 
     // Собираем все именованные поля (из GROUP_FIELDS)
     const allFields = new Set();

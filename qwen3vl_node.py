@@ -36,7 +36,7 @@ try:
     from json_repair import repair_json
     HAS_JSON_REPAIR = True
 except ImportError:
-    print("Warning: json_repair not available, using standard json parsing only")
+    print("[SimpleQwenVL] json_repair not available, using standard json parsing only")
 
 CATEGORY_NAME = "🌐 SimpleQwenVL"
 NODE_USER_DIR_NAME = "SimpleQwenVL_configs"
@@ -46,8 +46,21 @@ current_dir = str(Path(__file__).parent)
 if current_dir not in sys.path:
     sys.path.insert(0, current_dir)
 from debug_print import _debug_print
-import qwen3vl_run
-import basalt_run
+
+try:
+    import qwen3vl_run
+except ImportError:
+    print("[SimpleQwenVL] qwen3vl_run module is broken")
+
+try:
+    import basalt_run
+except ImportError:
+    print("[SimpleQwenVL] basalt_run module is broken")
+
+try:
+    import strata_run
+except ImportError:
+    print("[SimpleQwenVL] strata_run module is broken")
 
 _current_module = None
 
@@ -893,6 +906,8 @@ def run_inference_pipeline(script_name, config, mode="subprocess", gccollect = F
                 module = qwen3vl_run
             elif script_name == "basalt_run.py":
                 module = basalt_run
+            elif script_name == "strata_run.py":
+                module = strata_run
             else:
                 return f"[ERROR] Direct execution not supported for script '{script_name}'", None, None, ""
 
@@ -1316,7 +1331,7 @@ class SimpleQwen3VL_GGUF_Node:
                     cls._accumulated_pipes.clear()
 
                     if mode == "direct_clean_batch" and is_last:
-                        unload_model(True, False, target="keep_vram")
+                        unload_model(True, True, target="keep_vram")
 
                     return (all_texts, cond, sp, up, audio, all_pipes, reasoning)
 

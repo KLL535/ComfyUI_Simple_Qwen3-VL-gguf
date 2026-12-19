@@ -13,10 +13,12 @@ In the latest update added a new `keep_vram` mode, which allows you to keep the 
 
 **Nightly (tests)**
 
+- Added new backend Strata
+
+<img width="526" height="581" alt="image" src="https://github.com/user-attachments/assets/f052187a-1586-4b40-8197-400823833303" />
+
 - Fix Basalt configs
 - Added new backend Basalt (only for RTX50xx)
-
-<img width="462" height="534" alt="image" src="https://github.com/user-attachments/assets/38152762-568c-4840-a49e-42ea6364dc90" />
 
 <details>
 
@@ -195,6 +197,51 @@ Refer to the `Configurator Parameters (for Basalt engine)`.
 Refer to the example in the sections `Models` -> `Qwen4-35B-A3B (for Basalt engine)`.
 
 During inference, you can monitor the server's real-time stats and logs by opening `http://127.0.0.1:8080/` in your browser (assuming the default port is used and not changed in the node's Server Options).
+
+</details>
+
+# Strata Engine: Installation & Configuration Guide
+
+<details>
+
+<summary> Strata Engine: Installation & Configuration Guide</summary>
+
+Strata is a high-performance local inference engine with a **MoE-optimized** backend. Unlike Basalt, which is a single archive with a single model file, the Strata approach is fundamentally different: the model structure is much more complex (dozens of paths, per-model JSON presets, tokenizer references). 
+
+Specifying all of this manually is impractical, so the recommended way is to use the Strata application — it downloads the engine, downloads models, configures everything correctly, and writes a ready-to-use JSON preset per model. In ComfyUI you then only point at two things: the server folder and the model's JSON.
+
+> ⚠️ **CURRENT LIMITATIONS:**
+*Video input* is not currently supported.
+*Audio input* is not currently supported.
+*All model settings* (context size, KV cache type, MoE cache size, GPU split, sampling defaults, etc.) are configured inside the Strata application and stored in the per-model JSON preset. They are not available from the ComfyUI node config - changing them there has no effect. To change a model's behavior, edit/regenerate its JSON in Strata.
+
+**1. Download and Install the Strata Application**
+- Go to the official Strata repository/releases page: https://github.com/Niko1221/Strata (check the Releases section for the latest Windows installer/archive).
+- Navigate to the **Releases** section and download the latest Windows installer (e.g., `Strata-0.2.35-windows-x64-setup.exe`).
+- Install to a permanent location (default: `C:\Users\<user>\AppData\Local\Programs\Strata\control`).
+- The control folder must contain a `serve` subdirectory (Python server).
+
+**2. Download Engine & Models Through the App (do NOT do this by hand)**
+- Launch the Strata application.
+- Inside the app, download the **Strata engine** if it is not already bundled.
+- Use the app's **Models** tab to download the models you want (e.g. Qwen4-35B-A3B GSQ / Qwen3.8-Flash-Next IQ3_S). Strata picks the right quantization files, tokenizer, and mmproj automatically.
+- For each model, launch it once from the app to verify it loads and generates correctly. This also lets Strata write the correct configuration.
+- Strata saves **one JSON preset per model** under: `C:\Users\<user>\AppData\Local\Strata\install\strata-<model-name>.json`.
+Do not edit these JSON files by hand unless you know exactly what you are changing — regenerate them from the app instead.
+
+**3. Minimal Setup in ComfyUI**
+Once the app has produced a working JSON preset, the ComfyUI node only needs two paths. No manual server startup is required: the node launches, manages, and shuts down the Strata server itself (as an owned subprocess — `python -m serve.server --engine strata --config <your-model>.json`).
+
+**Node configuration:**
+- *script*: select `strata_run.py` from the dropdown.
+- *model_path*: path to the **model JSON** created by the Strata app for the model you want to run. For example `C:\Users\<user>\AppData\Local\Strata\install\strata-<model-name>.json`
+- *server_dir*: path to the Strata **control** folder — the one that contains `serve/`. For example `C:\Users\<user>\AppData\Local\Programs\Strata\control`
+- *server_python_exe*: (optional) override the Python interpreter used for `serve.server`. Leave blank to use Strata's embedded Python in `control\python` (or the ComfyUI embedded Python as a fallback).
+- *server_port*: (optional) default `8080`; `0` picks a free port. During inference you can open `http://127.0.0.1:<port>/` in a browser to watch the Strata web UI / live stats / logs.
+
+These parameters `max_tokens`, `temperature`, `top_p`, `top_k`, `min_p`, `seed`, `repeat_penalty`, `presence_penalty`, `frequency_penalty`, `stop`, `enable_thinking`, `reasoning_effort`, `reasoning_budget` - are set in the usual way.
+
+Parameters like `n_ctx`, `moe_cache_size`, `split_mode`, `speculative_*`, `moe_*`, etc. are **ignored by the node** and read directly from the model's JSON by the engine. Set them in Strata app.
 
 </details>
 
@@ -881,6 +928,109 @@ Everything related to "thinking" has been moved here.
 </details>
 
 <details>
+
+<summary>Configurator Parameters (for Strata engine)</summary>
+
+📁 Model & Paths
+
+| Field | Type | Default | Description |
+|--------|--------|--------|--------|
+| model_preset | dropdown | None | Select from saved model presets. Presets are loaded from `system_prompts_user.json` |
+| script | string | "qwen3vl_run.py" | Name of Python script to execute. **Use "strata_run.py" for Strata engine.** |
+| model_path | string | "" | **Path to a Strata model JSON preset.** Must be the `.json` generated by the Strata app — e.g. `C:\Users\<user>\AppData\Local\Strata\install\strata-<model>.json`. Passed to server as `--config`. This is the primary way to select a model. |
+
+🗄️ Memory & Context
+
+All of these are **read by the engine from the model JSON preset**.
+Changing them in the node has **no effect**. Edit the JSON (or regenerate it in the Strata app) instead.
+
+🎲 Sampling & Generation
+| Field | Type | Default | Description |
+|--------|--------|--------|--------|
+| max_tokens | int | 2048 | Payload: `max_tokens` / `max_completion_tokens`. Maximum tokens to generate. Thinking models usually need more (4096+). |
+| temperature | float | 0.7 | Payload: `temperature`. Sampling temperature. Lower (0.1) = deterministic, higher (1.5+) = creative. |
+| top_p | float | 0.92 | Payload: `top_p`. Nucleus sampling cutoff. |
+| min_p | float | 0.05 | Payload: `min_p`. Minimum probability threshold. |
+| top_k | int | 0 | Payload: `top_k`. Limit to top-K most likely tokens. 0 = disabled. |
+| repeat_penalty | float | 1.1 | Payload: `repetition_penalty`. Penalty for repeating tokens. |
+| presence_penalty | float | 0.0 | Payload: `presence_penalty`. Penalty based on token presence. |
+| frequency_penalty | float | 0.0 | Payload: `frequency_penalty`. Penalty based on token frequency. |
+
+⚙️ Hardware & Acceleration
+
+Read by the engine from the **model JSON preset**. Not available from the node.
+Set them in the Strata application (or hand-edit the JSON).
+
+💬 Chat, Prompts & Variables
+
+| Field | Type | Default | Description |
+|--------|--------|--------|--------|
+| system_prompt_default | string | "" | Default system prompt for the model. Used when no preset or override is provided | 
+| system_preset_to_user_prompt | bool | False | Move system preset from system prompt role to user prompt role. Useful for models that follow user prompts better | 
+| user_prompt_after_content | bool | True | Insert user_prompt AFTER image content. False = insert before |
+| enable_variables | bool | False | Enable substitution of {placeholders} in system and user prompts. Auto-vars: {image_num}, {width}, {height}, etc. |
+
+💭 Thinking & Template Parameters
+
+Everything related to "thinking" has been moved here.
+
+| Field | Type | Default | Description |
+|--------|--------|--------|--------|
+| enable_thinking | bool | False | Payload: `enable_thinking`. Master on/off switch for the model's reasoning pass. Requires more output tokens.  |
+| reasoning_effort | dropdown | high | Payload: `reasoning_effort`. Effort level written into the chat template: `off`, `low`, `high` (default), `xhigh`. |
+| reasoning_effort_custom | string |  | Payload: `reasoning_effort`. Custom effort string that overrides the dropdown (e.g., `medium`, `adaptive`). |
+| reasoning_budget | int | -1 | Payload: `reasoning_budget`. Hard cap on reasoning tokens. -1 = no separate limit, 0 = start the answer immediately. Only sent when ≥ 0. |
+
+💬 Prompt Template
+
+| Field | Type | Default | Description |
+|--------|--------|--------|--------|
+| stop | list of strings | "" | Payload: `stop`. Stop sequences. Accepts JSON list `["</s>", "[INST]"]` or comma-separated values. Empty = handler default. |
+
+🖼️ Multimodal & Media
+
+| Field | Type | Default | Description |
+|--------|--------|--------|--------|
+| max_images | int | 10 | Limit on total incoming images across image/image2/image3 inputs (batch mode can send many) | 
+| image_quality | int | 95 | JPEG quality (1-100) when encoding images to data URIs. |
+| image_content_key | string | image_url | Key used for image parts in the chat content array: {'type': KEY, KEY: {...}}. Standard OpenAI-compatible value is 'image_url'. Some handlers expect 'image' instead — set it here if images are ignored. |
+
+⚡ Speculative Decoding
+
+All fields are read by the engine from the model JSON. Strata does not pass speculative flags on the CLI.
+
+🛠️ Debug, System & Advanced
+
+| Field | Type | Default | Description |
+|--------|--------|--------|--------|
+| verbose | bool | False | Forwards Strata server stdout/stderr lines to console. |
+| debug | bool | True | Timing output for each stage of the script to console. |
+| debug_output | bool | False | Prints the final LLM text output directly to the console for quick inspection. | 
+| streaming_mode | bool | True | Payload: `stream`. Enables token streaming. | 
+| clearing_cache | bool | True | Clear cache to prevent execution freezing during heavy memory activity | 
+| force_gc_start | bool | False | Force garbage collection after memory clearing (when unload_all_models active). Increases time but cleans memory | 
+| force_gc_unload | bool | False | Force garbage collection after deleting LLM model. Prevents memory leake | 
+| batch_limit | int | 10 | Batch dispatch mode only (direct_clean_batch / keep_vram_batch). Number of accumulated results to collect before flushing to Part B. Higher = fewer Part B executions, but more RAM held in the accumulator. Flush also happens on the last queued task regardless of this value. | 
+| interrupt_mode | dropdown | interrupt | Batch dispatch mode only. How intermediate (accumulating) tasks stop downstream execution: • interrupt — raises InterruptProcessingException; jobs show as interrupted in history. • blocking — uses ExecutionBlocker; cleaner history, but requires ComfyUI ExecutionBlocker support. |  
+| extra | string | "" | JSON dict of extra keys passed to backend script. For advanced custom parameters |
+
+ 🌐 Server Options
+
+| Field | Type | Default | Description |
+|--------|--------|--------|--------|
+| server_dir | string |  | **Path to the Strata control folder** — must contain `serve/`. Typical: `C:\Users\<user>\AppData\Local\Programs\Strata\control`. Used as `cwd` for the server process. |
+| server_python_exe | string |  | Optional explicit path to the Python interpreter used to launch `serve.server`. If empty, tries `<server_dir>/python/python.exe` first, then falls back to `sys.executable` (e.g., ComfyUI's embedded Python). |
+| server_host | string | 127.0.0.1 | CLI: `--host`. Bind host for the Strata server. `127.0.0.1` = local only, `0.0.0.0` = LAN access (client will connect via `127.0.0.1`). |
+| server_port | string | 8080 | CLI: `--port`. Port for the Strata server. `0` = auto-select a free port (changes on every restart). |
+| server_ready_timeout | int | 240 | Seconds to wait for `/health` to return 200 (model fully loaded) before raising a timeout. |
+| server_request_timeout | int | 30 | Timeout in seconds for short HTTP requests (`/v1/models`). |
+| server_chat_timeout | int | 1800 | Timeout in seconds for `/v1/chat/completions`. Long thinking models may need >1800s. |
+| server_unload_strategy | list | kill | Cleanup behavior: `kill` = `POST /unload` + terminate server process (full VRAM cleanup, Windows Job Object kills the whole tree), `unload` = `POST /unload` only, server stays alive (faster restart). |
+| server_extra_args | string |  | Extra arguments manually appended to the Strata server launch command. Parsed with `shlex.split`, so quotes work. Appended after `--host`/`--port`. |
+
+</details>
+
+<details>
   
 <summary>Qwen4 (detailed settings)</summary>
 
@@ -1061,6 +1211,31 @@ Allows select a user prompt from templates:
 
 <details>
 
+<summary>Qwen4-35B-A3B (for Strata engine)</summary>
+
+It is better to download the models via the Strata app.
+
+```json
+{
+  "script": "strata_run.py",
+  "model_path": "C:\\Users\\AnY\\AppData\\Local\\Strata\\install\\strata-qwen4-35b-a3b-gsq-rco-iq3_xxs-abliterated.json",
+  "max_tokens": 8096,
+  "temperature": 1,
+  "top_p": 0.95,
+  "min_p": 0,
+  "top_k": 20,
+  "repeat_penalty": 1.05,
+  "enable_thinking": true,
+  "reasoning_effort": "xhigh",
+  "server_dir": "C:\\Users\\AnY\\AppData\\Local\\Programs\\Strata\\control",
+  "server_port": 8080
+}
+```
+
+</details>
+
+<details>
+
 <summary>Qwen4-35B-A3B (for Basalt engine)</summary>
 
 For 24+ GB VRAM
@@ -1074,6 +1249,7 @@ For 8 GB, 12 GB, 16 GB VRAM
   "script": "basalt_run.py",
   "model_path": "I:/LLM/qwen/Qwen4-35B-A3B-STQ-3.000bpw-16GB.basalt",
   "n_ctx": 20480,
+  "max_tokens": 8096,
   "temperature": 1,
   "top_p": 0.95,
   "min_p": 0,
@@ -2179,3 +2355,4 @@ Maybe it will be useful to someone.
 - https://github.com/ggml-org/llama.cpp
 - https://huggingface.co/Qwen
 - https://github.com/jesdga95/basalt
+- https://github.com/Niko1221/Strata
