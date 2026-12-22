@@ -24,6 +24,8 @@ In the latest update added a new `keep_vram` mode, which allows you to keep the 
 
 <summary>History</summary>
 
+**22.12.2026 - V4.0**
+
 - New config: "moe_cache_size", "moe_cache_cpu_share", 
 - New config: "batch_limit", "interrupt_mode", "image_content_key", "audio_content_key", "video_content_key".
 - Qwen4 support (`chat_handler: "qwen4"`, requires `llama-cpp-python>=0.4.10`). Use the single GGUF with or sharded GGUF (-00001-of-00002), mmproj projector, and optionally an external MTP draft; The `Thinking & Template Parameters` group controls reasoning effort (`off`/`low`/`high`/`xhigh`, default `high`) and budget; the output node now has a `reasoning` socket. New console debug switches: `debug_reasoning`, `debug_native_log`, `debug_log_filters`.

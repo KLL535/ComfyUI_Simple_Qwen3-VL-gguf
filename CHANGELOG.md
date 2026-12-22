@@ -1,5 +1,7 @@
 # Nightly
 
+# V4.0
+- Fix variants plaseholders
 - Added new backend Strata
 - Fix highlighting of the red button when there are differences from the preset.
 - Fix config for Basalt

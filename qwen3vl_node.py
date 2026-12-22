@@ -1518,16 +1518,18 @@ class SimpleQwen3VL_GGUF_Node:
 
                 final_vars = {**auto_vars, **user_vars}
 
-                class SafeDict(dict):
-                    def __missing__(self, key):
-                        return '{' + key + '}'
+                def safe_format(text, variables):
+                    if not text or not variables:
+                        return text
+                    pattern = re.compile(r'\{(' + '|'.join(re.escape(k) for k in variables.keys()) + r')\}')
+                    return pattern.sub(lambda m: str(variables[m.group(1)]), text)
 
                 if user_prompt_template:
                     raw_user_prompt = user_prompt_template
 
                 try:
-                    final_system_prompt = raw_system_prompt.format_map(SafeDict(final_vars))
-                    final_user_prompt = raw_user_prompt.format_map(SafeDict(final_vars))
+                    final_system_prompt = safe_format(raw_system_prompt, final_vars)
+                    final_user_prompt = safe_format(raw_user_prompt, final_vars)
                 except Exception as e:
                     raise ValueError(f"Error formatting prompts: {e}")
 
