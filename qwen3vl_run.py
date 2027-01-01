@@ -1941,6 +1941,17 @@ def _prepare_completion_kwargs(config, llm):
     for key, value in config.items():
         if key.startswith("extra_completion_"):
             new_key = key[len("extra_completion_"):]
+            if new_key == "grammar" and isinstance(value, str):
+                # llama-cpp-python >= 0.4.x expects a LlamaGrammar object, not a raw string
+                from llama_cpp.llama_grammar import LlamaGrammar
+                value = LlamaGrammar.from_string(value)
+                completion_kwargs["grammar"] = value
+                continue
+            elif new_key == "json_schema" and isinstance(value, str):
+                # JSON-schema string -> dict -> LlamaGrammar (most robust: no hand-written GBNF)
+                from llama_cpp.llama_grammar import LlamaGrammar
+                completion_kwargs["grammar"] = LlamaGrammar.from_json_schema(json.loads(value))
+                continue
             completion_kwargs[new_key] = value
 
     return completion_kwargs
